@@ -1584,6 +1584,24 @@ the control.
 Five fighting grunts (`tests/gameplay/grunts.cfg`): 7.4 ms less CPU per frame in the
 model, worst frame 228 -> 207 ms. Not measured on a device.
 
+Release 0.5.1 adds five smaller exact savings:
+
+- Studio bone matrices and vertex lists go straight into one GPU queue reservation,
+  with the vertices next to the triangle indices so one indexed fetch covers both
+  (`pocket_studio_skin.inc`).
+- The bounds of an animated model are computed while its vertices are packed
+  (`pocket_studio_dense.h`).
+- Sound updates, silence checks, mixing and spatialization visit only the channels
+  in the used-channel bitset (`pocket_hw_audio.inc`).
+- An untouched stereo ring that is already silent is reused instead of cleared again
+  (`src/xash/audio.c`).
+- Delta encoding decides the common unchanged fields inline and sends the rest to the
+  original comparator (`tools/build_xash.py`, `tests/test_delta_shortcut.py`).
+
+Together they take 1.1 to 3.0% of the CPU time off each measured scene (grunts
+126.0 -> 124.1 ms, `c4a3` 66.8 -> 65.3 ms), with identical pixels, depth, audio and
+game state. Not measured on a device.
+
 ## Clears and memory
 
 - The colour buffer is not cleared when the world covers the whole view: the eye is in
