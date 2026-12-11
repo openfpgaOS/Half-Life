@@ -62,6 +62,46 @@
         "deferload": true
       },
       {
+        "id": 6,
+        "name": "Reserved 1",
+        "required": false,
+        "parameters": 0,
+        "extensions": [
+          "dat"
+        ],
+        "deferload": true
+      },
+      {
+        "id": 7,
+        "name": "Reserved 2",
+        "required": false,
+        "parameters": 0,
+        "extensions": [
+          "dat"
+        ],
+        "deferload": true
+      },
+      {
+        "id": 8,
+        "name": "Reserved 3",
+        "required": false,
+        "parameters": 0,
+        "extensions": [
+          "dat"
+        ],
+        "deferload": true
+      },
+      {
+        "id": 9,
+        "name": "Reserved 4",
+        "required": false,
+        "parameters": 0,
+        "extensions": [
+          "dat"
+        ],
+        "deferload": true
+      },
+      {
         "id": 10,
         "name": "Persistent storage 0",
         "required": false,
