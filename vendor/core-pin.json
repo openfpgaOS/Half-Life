@@ -1,0 +1,32 @@
+{
+  "description": "Single pinned source of the Half-Life FPGA core (tools/fragment_core.py): the standard os30 of openfpgaCore 0.9.7, which is the Half-Life profile at the 95 MHz Pocket clock (OS30_HALFLIFE=1 OS30_HALFLIFE_CLK95=1, CPU config os30_c1a, seed 36: +0.007 ns setup, TNS 0, hold +0.098 ns), the image SDK 0.9.10 ships as os30.rbf_r. The boot ROM and SDK kernel below are the two halves of one firmware link.",
+  "core": {
+    "repository": "../openfpgaCore",
+    "commit": "0d04f03ad5bb85f394d8ca03b3bd3c01f1036d56",
+    "generated": {
+      "src/fpga/vendor/vexriscv/VexiiRiscv/VexiiRiscv_os30_c1a.v": "b08ac9eb3d60242122c7e1969300943eb2b6c0846e6b842718d1a5fc3c00ff17",
+      "src/fpga/targets/pocket/firmware.mif": "341436a320f4cac6fbf9f71eaca887d2f4223681b6734edf19575ba65af36bfe",
+      "src/fpga/targets/pocket/chip32/loader.bin": "fc1f8d37eb0fb322006b4428f0b59d2801c9b74978bd3f24103f5f9bbfca3c99"
+    }
+  },
+  "profile": {
+    "variant": "os30",
+    "make": [
+      "VARIANT=os30"
+    ],
+    "job": "os30-halflife",
+    "seed": 36,
+    "cpu_gpu_clock_mhz": 95
+  },
+  "kernel": {
+    "repository": "../openfpgaSDK",
+    "commit": "3a73c5670426289ecd6dca56a319a0aaf4c44b02",
+    "sdk_version": "0.9.10",
+    "api_version": "0.9.1",
+    "mixer_mixdown": 4,
+    "files": {
+      "os.bin": "56ba596b877cc28a249e41cacb3f5ee01a637217ea8a0c6e1fc3394916c94dd7",
+      "loader.bin": "fc1f8d37eb0fb322006b4428f0b59d2801c9b74978bd3f24103f5f9bbfca3c99"
+    }
+  }
+}

@@ -1,0 +1,52 @@
+{
+  "input": {
+    "magic": "APF_VER_1",
+    "controllers": [
+      {
+        "type": "default",
+        "mappings": [
+          {
+            "id": 0,
+            "name": "Jump / Select",
+            "key": "pad_btn_a"
+          },
+          {
+            "id": 1,
+            "name": "Fire / Back",
+            "key": "pad_btn_b"
+          },
+          {
+            "id": 2,
+            "name": "Use",
+            "key": "pad_btn_x"
+          },
+          {
+            "id": 3,
+            "name": "Crouch",
+            "key": "pad_btn_y"
+          },
+          {
+            "id": 10,
+            "name": "Strafe left",
+            "key": "pad_trig_l"
+          },
+          {
+            "id": 11,
+            "name": "Strafe right",
+            "key": "pad_trig_r"
+          },
+          {
+            "id": 20,
+            "name": "Menu",
+            "key": "pad_btn_start"
+          },
+          {
+            "id": 21,
+            "name": "Second action",
+            "key": "pad_btn_select"
+          }
+        ]
+      }
+    ]
+  }
+}

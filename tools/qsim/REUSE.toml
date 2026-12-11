@@ -1,0 +1,14 @@
+version = 1
+
+# ---------------------------------------------------------------------------
+# The two frame-model extensions carry only an SPDX licence line; they are
+# kept byte-identical to the measured simulator source, so their copyright
+# is recorded here. Every other file under tools/qsim/ carries its own
+# header, and .md files are covered by the repository's top-level notices.
+# The GPL-3.0-or-later model files the build installs (qsim_os30.c,
+# pocket_fragment.h, pocket_fog.h) live outside this directory.
+# ---------------------------------------------------------------------------
+[[annotations]]
+path = ["m1_ext.c", "m23_ext.c"]
+SPDX-FileCopyrightText = "(c) 2026, ThinkElastic <Think@Elastic.com>"
+SPDX-License-Identifier = "Apache-2.0"

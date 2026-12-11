@@ -1,0 +1,49 @@
+Half-Life Pocket development port, 2026.
+Platform code and build tools use Apache-2.0 unless a file's SPDX notice says
+otherwise. Xash adapters in src/xash, the filesystem in src/fs and its C tests
+use GPL-3.0-or-later.
+See LICENSES/SDK-Apache-2.0.txt for the license text.
+
+openfpgaOS SDK and reference runtime:
+Copyright (c) 2026 ThinkElastic <Think@Elastic.com>.
+Copied from the local openfpgaSDK source and published OS30 runtime, with original file notices
+preserved. The exact import is recorded in vendor/reference.json.
+
+musl C library 1.2.5: see LICENSES/musl-COPYRIGHT.txt.
+GCC runtime: see LICENSES/GPL-3.0.txt and GCC-RUNTIME-EXCEPTION.txt.
+
+dlmalloc 2.8.6: Copyright 2023 Doug Lea, MIT-0 (license at the top of
+vendor/dlmalloc/dlmalloc.c). Imported unchanged from the reference OS's
+src/firmware/os/kernel/dlmalloc.c, SHA-256
+be7be56b40b4b31417e74e77687f9b96127ea6cae534cf236aee40a4c739508d.
+The engine arena adapter uses MIT-0. The arena is single-threaded.
+
+hlsdk-portable: Copyright (c) Valve Corp. and its contributors.
+See LICENSES/HLSDK-LICENSE.txt; the SDK permits distribution only for free.
+The user-provided checkout is compiled into the game-module test and engine.
+FreeVGUI: see LICENSES/FreeVGUI-BSD-3-Clause.txt.
+The game-module test additionally links the GCC C++ RTTI runtime, covered by
+the GCC runtime license and exception listed above. It does not link newlib.
+
+Xash3D FWGS and MainUI use GPL-3.0-or-later; see LICENSES/GPL-3.0.txt
+and the copyright notices in the corresponding sources. Used third-party
+sources and notices are preserved in the development package's source archive.
+MPG123 uses LGPL-2.1; see LICENSES/mpg123-COPYING.txt.
+Bzip2, MiniUTL and MultiEmulator notices are in LICENSES under those names.
+Miniz carries its public-domain/unlicense text in its source files.
+Xash extras retain supplied font/logo notices in the PACK and source archive.
+The platform diagnostic ZIP contains no engine or Half-Life game-module binary.
+Half-Life game data, trademarks and characters belong to their respective
+owners. No commercial game data is included.
+
+qsim (tools/qsim) is the openfpgaSDK simulator extended into the Half-Life frame
+model; it is used for testing only and is not part of the Pocket package. Its
+Apache-2.0 notices are preserved in tools/qsim and every build/qsim-* directory;
+tools/qsim/REUSE.toml records the copyright of the two files without a header.
+Each build records its variant patch and input hashes in source-receipt.json.
+
+The experimental native renderer in src/renderer/gpu adapts the local Quake II
+Pocket port's mini-GL and GPU submission code. Exact original paths and hashes
+are recorded in src/renderer/gpu/reference.json; original notices are retained.
+The combined Xash renderer and new integration use GPL-3.0-or-later. See also
+LICENSES/Quake2Port-NOTICE.txt and LICENSES/Quake2-LICENSE.txt.

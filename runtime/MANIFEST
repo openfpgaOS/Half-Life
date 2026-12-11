@@ -1,0 +1,8 @@
+# openfpgaOS runtime publish manifest — written by 'make sdk'.
+# Consumers (platforms/<t>/image.sh) verify staged artifacts against
+# these md5s; a mismatch means a hand-mixed runtime set, which boots
+# into undefined behaviour.  source: 
+84a7e3da6715606ba5acc5738adf3cc5  ./pocket/ap_core.sof
+48c625e82daf68d14680893ac8cb27af  ./pocket/loader.bin
+93b5df4c8c58f9a88127cefd084ba0a9  ./pocket/os.bin
+64e14d505fe89e12ab56886fe4bde800  ./pocket/os30.rbf_r

@@ -1,0 +1,22 @@
+{
+  "core": {
+    "magic": "APF_VER_1",
+    "metadata": {
+      "author": "thinkelastic",
+      "shortname": "halflife",
+      "description": "Half-Life platform test; engine integration pending",
+      "version": "0.0.1-platform",
+      "date_release": "2026-10-15",
+      "platform_ids": ["halflife"],
+      "url": ""
+    },
+    "framework": {
+      "version_required": "2.2",
+      "target_product": "Analogue Pocket",
+      "sleep_supported": false,
+      "dock": {"supported": true, "analog_output": false},
+      "hardware": {"link_port": true, "cartridge_adapter": 0}
+    },
+    "cores": [{"name": "default", "id": 0, "filename": "os30.rbf_r", "chip32_vm": "loader.bin"}]
+  }
+}

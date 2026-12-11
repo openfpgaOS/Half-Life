@@ -1,0 +1,36 @@
+{
+  "xash3d": {
+    "url": "https://github.com/FWGS/xash3d-fwgs.git",
+    "commit": "00d9514ca6f3b5085e85dd6d78e81ffe590a9740",
+    "submodules": [
+      " e369abc23c49310b0f5e58f12fef6f46563b0d21 3rdparty/MultiEmulator (heads/master)",
+      " 66c46b8c9436613fd81bc5d03f63a61933a4dcc3 3rdparty/bzip2/bzip2 (bzip2-1.0.6-171-g66c46b8)",
+      " 35405e1f88802c5c0169c8a61a2ca2881897eecc 3rdparty/bzip2/bzip2/tests/input/bzip2-testfiles (heads/master)",
+      " 1429a610d443b1049450b4fff477595461e3d140 3rdparty/extras/xash-extras (v0.19.2-41-g1429a61)",
+      " 73bfb4659f3d9eb28b79e5b26baea8c6b888d5eb 3rdparty/freevgui (v0.1-27-g73bfb46)",
+      " 5af92b047f3ba5c8a54a3e0b88442c01feb45e1c 3rdparty/gl-wes-v2 (heads/master)",
+      " a025615bc79ac43ec911dced8fe5b8eb45a0b72d 3rdparty/gl4es/gl4es (v1.1.6-116-ga025615b)",
+      " 0b9b49cf4a2c9229fc052d6716e1528b2f23e91a 3rdparty/libbacktrace/libbacktrace (heads/master)",
+      " 7cf42ea17aef7bc1b7b21af70724840a96c2e7d0 3rdparty/libogg/libogg (v1.3.5-10-g7cf42ea)",
+      " 0d4aec027312308d60de0f8eb087a68ce09623d6 3rdparty/library_suffix (heads/master)",
+      " 81b51637dfea2ee16f96aa2fabb7d5e5e2b8d3ee 3rdparty/maintui (continuous)",
+      " bb47191cec4f26093503be9f976d6f087886c403 3rdparty/mainui (continuous-575-gbb47191)",
+      " 048a416f4c54c501dfd728fd792bfdc9f2883f51 3rdparty/mainui/miniutl (048a416)",
+      " 701bb7cfdef4c8860e7fdafcec1e7ec8a05a37a9 3rdparty/mbedtls/mbedtls (heads/main)",
+      " 20c59b07437ea6908a5b7bcb9dc43cb2833c0dcd 3rdparty/mpg123/mpg123 (v1.30.0-28-g20c59b0)",
+      " cf7ccf7173a7b616d29096380c2df2b0f1a0db3c 3rdparty/nanogl (heads/master)",
+      " 82ac57d9f1aaf575800cf17373348e45b7ce6c0d 3rdparty/opus/opus (v1.4)",
+      " 3ecc22aa0a4430f61c2403d57370a089536d197a 3rdparty/opusfile/opusfile (v0.12-41-g3ecc22a)",
+      " bb4047de4c05712bf1fd49b9584c360b8e4e0adf 3rdparty/vorbis/vorbis-src (v1.3.7-11-gbb4047de)"
+    ],
+    "dirty": false
+  },
+  "hlsdk": {
+    "url": "https://github.com/FWGS/hlsdk-portable.git",
+    "commit": "6c168fc79d95c8ffb934fa37aaafbbd424e03c1a",
+    "submodules": [
+      " 73bfb4659f3d9eb28b79e5b26baea8c6b888d5eb freevgui (v0.1-27-g73bfb46)"
+    ],
+    "dirty": false
+  }
+}

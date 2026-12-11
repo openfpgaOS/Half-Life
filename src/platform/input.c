@@ -1,0 +1,96 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+#include "platform.h"
+#include <string.h>
+
+static float axis(int16_t value)
+{
+    const int deadzone = 6000;
+    int v = value;
+    int magnitude = v < 0 ? -v : v;
+    if (magnitude <= deadzone) return 0.0f;
+    /* Account for the extra representable negative value without overflow. */
+    float scaled = (float)(magnitude - deadzone) / (float)(32767 - deadzone);
+    if (scaled > 1.0f) scaled = 1.0f;
+    return v < 0 ? -scaled : scaled;
+}
+
+static float clamp_axis(float v)
+{
+    return v < -1.0f ? -1.0f : v > 1.0f ? 1.0f : v;
+}
+
+float hlp_turn_speed(hlp_turn *turn, float direction, float dt, float first, float last)
+{
+    const float ramp = 0.45f;
+    if (direction == 0.0f || direction != turn->direction) turn->seconds = 0.0f;
+    turn->direction = direction;
+    if (direction == 0.0f || dt <= 0.0f) return 0.0f;
+    float start = turn->seconds, end = start + dt;
+    turn->seconds = end;
+    /* Average of the ramp over [start, end], so the frame rate does not matter. */
+    float a = start < ramp ? start : ramp, b = end < ramp ? end : ramp;
+    float turned = first * dt + (last - first) * ((b * b - a * a) / (2.0f * ramp) + (end - b) - (start - a));
+    return direction * turned / dt;
+}
+
+/* A button's action is decided when it goes down: Select pressed or released
+ * later does not change what a held button does. So fire can be held while
+ * Select + Up looks up, and letting go of Select never turns alternate fire
+ * into fire. */
+void hlp_input_translate(hlp_input_history *history, uint32_t buttons,
+                         int16_t lx, int16_t ly, int16_t rx, int16_t ry,
+                         int menu, hlp_input *out)
+{
+    memset(out, 0, sizeof(*out));
+    uint32_t down = buttons & ~history->buttons;
+    history->shifted &= buttons;
+    history->dead &= buttons;
+    if (buttons & HLP_SELECT) history->shifted |= down;
+    menu = menu != 0;
+    if (menu != history->menu) {
+        /* A button held from the game must not press something in the menu,
+         * nor the other way round. Walking simply goes on. */
+        uint32_t kept = buttons & ~down;
+        const uint32_t walk = HLP_UP | HLP_DOWN | HLP_LEFT | HLP_RIGHT | HLP_L | HLP_R;
+        history->dead = menu ? kept : kept & ~walk;
+        if (!menu) history->shifted &= ~(kept & walk);
+        history->menu = menu;
+    }
+    uint32_t live = buttons & ~history->dead;
+    uint32_t plain = live & ~history->shifted, shifted = live & history->shifted;
+    if (menu) {
+        if (live & HLP_A) out->held |= HLP_ACCEPT;
+        if (live & HLP_B) out->held |= HLP_BACK;
+        if (live & HLP_START) out->held |= HLP_MENU;
+        if (live & HLP_UP) out->held |= HLP_MENU_UP;
+        if (live & HLP_DOWN) out->held |= HLP_MENU_DOWN;
+        if (live & HLP_LEFT) out->held |= HLP_MENU_LEFT;
+        if (live & HLP_RIGHT) out->held |= HLP_MENU_RIGHT;
+    } else {
+        static const struct { uint32_t button, plain, shifted; } map[] = {
+            {HLP_A, HLP_JUMP, HLP_LAST_WEAPON}, {HLP_B, HLP_ATTACK, HLP_ATTACK2},
+            {HLP_X, HLP_USE, HLP_FLASHLIGHT}, {HLP_Y, HLP_DUCK, HLP_RELOAD},
+            {HLP_L, 0, HLP_PREV_WEAPON}, {HLP_R, 0, HLP_NEXT_WEAPON},
+            {HLP_START, HLP_MENU, HLP_QUICKSAVE},
+            /* Docked controllers only. */
+            {HLP_R2, HLP_ATTACK, HLP_ATTACK}, {HLP_L2, HLP_ATTACK2, HLP_ATTACK2},
+            {HLP_R3, HLP_LAST_WEAPON, HLP_LAST_WEAPON}};
+        for (unsigned i = 0; i < sizeof(map) / sizeof(map[0]); ++i) {
+            if (plain & map[i].button) out->held |= map[i].plain;
+            if (shifted & map[i].button) out->held |= map[i].shifted;
+        }
+        /* A stick cannot be moved well while it is pressed in: L3 locks. */
+        if (down & HLP_L3) history->crouch = !history->crouch;
+        if (history->crouch) out->held |= HLP_DUCK;
+        out->forward = clamp_axis((float)!!(plain & HLP_UP) - (float)!!(plain & HLP_DOWN) - axis(ly));
+        out->strafe = clamp_axis((float)!!(plain & HLP_R) - (float)!!(plain & HLP_L) + axis(lx));
+        out->turn = (float)!!(live & HLP_RIGHT) - (float)!!(live & HLP_LEFT);
+        out->look = (float)!!(shifted & HLP_DOWN) - (float)!!(shifted & HLP_UP);
+        out->yaw = axis(rx);
+        out->pitch = axis(ry);
+    }
+    out->pressed = out->held & ~history->held;
+    out->released = history->held & ~out->held;
+    history->held = out->held;
+    history->buttons = buttons;
+}

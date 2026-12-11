@@ -1,0 +1,11 @@
+{
+  "source": "../Quake2/src/quake2/openfpga",
+  "files": {
+    "of_gl1.c": "1f123c7aa7a6328c4128c103d2e9a6a5c34224f8153908329dc3ea94865f772f",
+    "of_emit_q2.c": "638debd6b9fe43619477a777fe36edda00d18e1091ddffccacc18ae8a9dbb0c7",
+    "of_emit_q2.h": "a3a9db56c489c0109f0fc8830d4465ece2104e5f72271b7b4317f1b2b9ef0a7a",
+    "of_world.h": "3e90c2d0180645a7a77037ad032588d767de821df7df6c855a1c271e37ce5c6b",
+    "of_gpu_profile_q2.h": "6c2e77e262432066fe9e5cc86b64f44ad004b1453898e9d65f0264f01cad382a"
+  },
+  "license": "GPL-2.0-or-later; adapted for Xash3D under GPL-3.0-or-later"
+}

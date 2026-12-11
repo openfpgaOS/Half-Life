@@ -1,0 +1,12 @@
+/build/
+/vendor/sdk/
+/vendor/xash3d/
+/vendor/hlsdk/
+/assets/
+__pycache__/
+*.pyc
+/.obj/
+/.obj.*/
+/releases/
+/*.log
+.pytest_cache/
