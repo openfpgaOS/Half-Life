@@ -90,7 +90,24 @@ int main(void) {
     }
     initialize();
     assert(SNDDMA_Init());
-    snd.paintedtime=200;HLP_AudioMarkSilence(0,200);
+    /* A silent span can wrap. Check both sides, then invalidate the full-ring
+     * proof with ordinary mixing and verify the newly dirtied samples. */
+    const unsigned frames = (unsigned)snd.samples / 2;
+    int16_t *ring = (int16_t *)snd.buffer;
+    memset(ring, 0x5a, frames * 4);
+    HLP_AudioClearSilence((int)frames - 2, (int)frames + 3);
+    for (unsigned i = 0; i < frames; ++i)
+        for (unsigned ch = 0; ch < 2; ++ch)
+            assert(ring[2*i+ch] == (i < 3 || i >= frames - 2 ? 0 : 0x5a5a));
+    HLP_AudioClearSilence((int)frames + 3, 2*(int)frames);
+    HLP_AudioClearSilence(2*(int)frames, 3*(int)frames);
+    for (unsigned i = 0; i < 2*frames; ++i) assert(ring[i] == 0);
+    HLP_AudioMarkMixed();
+    ring[0] = 1234;
+    HLP_AudioClearSilence(3*(int)frames, 3*(int)frames + 1);
+    assert(!ring[0]);
+    HLP_AudioMarkMixed();
+    snd.paintedtime=200;HLP_AudioClearSilence(0,200);
     short_write=37;SNDDMA_Submit();assert(stored==37&&peak==0);
     short_write=0;HLP_AudioMarkMixed();paint(200,400);SNDDMA_Submit();
     assert(stored==400);
@@ -102,10 +119,10 @@ int main(void) {
     assert(peak==expected_peak&&peak>0);
     consumed_samples=stored;
     memset((int16_t *)snd.buffer+800,0,200*4);snd.paintedtime=600;
-    HLP_AudioMarkSilence(400,500);HLP_AudioMarkSilence(500,600);
+    HLP_AudioClearSilence(400,500);HLP_AudioClearSilence(500,600);
     assert(silent_begin==400&&silent_end==600);
     SNDDMA_Submit();assert(stored==600&&peak==expected_peak);
-    HLP_AudioMarkSilence(-1,0);assert(!silent_valid);
+    HLP_AudioClearSilence(-1,0);assert(!silent_valid);
     SNDDMA_Shutdown();
 
     initialize();

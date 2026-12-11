@@ -78,6 +78,9 @@ int main(void)
     float lo[3],hi[3];
     assert(!HLP_StudioDensePositions(&dense,positions,0,lo,hi));
     assert(!HLP_StudioDensePositions(&dense,positions,HLP_STUDIO_DENSE_LIMIT+1,lo,hi));
+    const float zeros[]={1,-1,-0.0f,-0.0f,0,0,0,-0.0f,0};
+    assert(HLP_StudioDensePositions(&dense,zeros,3,lo,hi));
+    assert(signbit(lo[0])&&!signbit(hi[1])&&signbit(lo[2])&&signbit(hi[2]));
     positions[0]=NAN;assert(!HLP_StudioDensePositions(&dense,positions,1,lo,hi));
     positions[0]=INFINITY;assert(!HLP_StudioDensePositions(&dense,positions,1,lo,hi));
     positions[0]=8388608.0f;assert(!HLP_StudioDensePositions(&dense,positions,1,lo,hi));

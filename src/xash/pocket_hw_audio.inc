@@ -44,8 +44,26 @@ typedef struct {
 } hlp_hw_channel;
 static hlp_hw_sample hlp_hw_samples[HLP_HW_CACHE_SLOTS];
 static hlp_hw_channel hlp_hw_channels[MAX_CHANNELS];
-/* Voices that may hold state; a clear bit guarantees an all-zero voice. */
+/* Slots that may have an engine sound or a hardware voice needing cleanup. */
 static uint32_t hlp_hw_used[(MAX_CHANNELS + 31) / 32];
+/* Re-read the mask at each step: a sound callback can change a later channel.
+ * Visiting in increasing index order preserves priority when voices run out. */
+int HLP_HWAudioNext(int start)
+{
+    int limit = snd.total_channels < MAX_CHANNELS ? snd.total_channels : MAX_CHANNELS;
+    if(start >= limit) return MAX_CHANNELS;
+    /* Extended sound clients can edit the shared channel array themselves. */
+    if(clgame.dllFuncs.pfnGetSoundInterface) return start;
+    unsigned group = (unsigned)start >> 5;
+    unsigned bits = hlp_hw_used[group] & (~0u << (start & 31));
+    while(!bits) {
+        if((int)(++group * 32) >= limit) return MAX_CHANNELS;
+        bits = hlp_hw_used[group];
+    }
+    int index = (int)(group * 32 + __builtin_ctz(bits));
+    return index < limit ? index : MAX_CHANNELS;
+}
+
 static size_t hlp_hw_bytes;
 static unsigned hlp_hw_age, hlp_hw_cache_hits, hlp_hw_starts, hlp_hw_ended;
 static unsigned hlp_hw_updates, hlp_hw_peak, hlp_hw_fallbacks, hlp_hw_live, hlp_hw_software;
@@ -170,6 +188,14 @@ static void hlp_hw_release(hlp_hw_channel *voice)
 
 #include "pocket_hw_sentence.inc"
 
+void HLP_HWAudioSetSound(channel_t *ch, sfx_t *sfx)
+{
+    ch->sfx = sfx;
+    if(!sfx) return;
+    int i = hlp_hw_index(ch);
+    if(i >= 0) hlp_hw_used[i >> 5] |= 1u << (i & 31);
+}
+
 void HLP_HWAudioStop(channel_t *ch)
 {
     int i = hlp_hw_index(ch);
@@ -249,20 +275,14 @@ void HLP_HWAudioUpdate(void)
     if(!(gain >= 0 && gain <= 1)) gain = gain > 1 ? 1 : 0;
     unsigned voice_limit = s_pocket_voices.value >= 1 && s_pocket_voices.value <= 31 ?
         (unsigned)s_pocket_voices.value : 8;
-    for(int i = 0; i < snd.total_channels && i < MAX_CHANNELS; ++i) {
+    for(int i = HLP_HWAudioNext(0); i < MAX_CHANNELS; i = HLP_HWAudioNext(i + 1)) {
         channel_t *ch = &snd.channels[i];
         hlp_hw_channel *voice = &hlp_hw_channels[i];
-        /* Most channels are empty, and so are their voices: a voice gains
-         * state only below, for a channel with a sound. Visit the voice of
-         * an empty channel only if it may still hold some (same result). */
         if(!ch->sfx) {
-            if(hlp_hw_used[i >> 5] & (1u << (i & 31))) {
-                hlp_hw_release(voice);
-                hlp_hw_used[i >> 5] &= ~(1u << (i & 31));
-            }
+            hlp_hw_release(voice);
+            hlp_hw_used[i >> 5] &= ~(1u << (i & 31));
             continue;
         }
-        hlp_hw_used[i >> 5] |= 1u << (i & 31);
         if(voice->sfx && voice->sfx != ch->sfx) hlp_hw_release(voice);
         /* Never migrate already painted software sound into a live voice:
          * queued samples would play twice. */

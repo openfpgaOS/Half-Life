@@ -6,6 +6,8 @@ void HLP_HWAudioInit(void);
 void HLP_HWAudioShutdown(void);
 void HLP_HWAudioUpdate(void);
 void HLP_HWAudioStop(channel_t *channel);
+void HLP_HWAudioSetSound(channel_t *ch, sfx_t *sfx);
+int HLP_HWAudioNext(int start);
 void HLP_HWAudioReset(void);
 void HLP_HWAudioForget(const wavdata_t *wave);
 void HLP_HWAudioReclaim(void);
@@ -15,7 +17,7 @@ int HLP_HWAudioOwns(const channel_t *channel);
 int HLP_HWAudioDry(void);
 int HLP_HWAudioStreamSilent(void);
 int HLP_HWAudioSilentChannels(void);
-void HLP_AudioMarkSilence(int begin,int end);
+void HLP_AudioClearSilence(int begin,int end);
 void HLP_AudioMarkMixed(void);
 void HLP_HWAudioStats(unsigned *voices, unsigned *software);
 #endif

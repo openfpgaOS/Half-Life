@@ -185,6 +185,8 @@ int HLP_GPU_DrawLists(const hlp_gpu_list_t *lists,unsigned count);
 /* First list supplies a complete object state. Invalidate the CPU shadow:
  * later ordinary geometry must explicitly restore its own matrix. */
 int HLP_GPU_DrawObjectLists(const hlp_gpu_list_t *lists,unsigned count);
+int HLP_GPU_DrawSkinLists(const uint32_t poses[][32],const uint16_t *matrix,
+    const uint8_t *bones,const uint16_t *begin,unsigned groups,const uint32_t *packet,unsigned total);
 #define HLP_GPU_CAP_WIDE         (1u << 21) /* 0x5D signed XYZ /256, GPU_STATUS bit 14 */
 #define HLP_GPU_CAP_OFFSET       (1u << 22) /* 0x64 slope-scaled depth, GPU_STATUS bit 15 */
 int HLP_GPU_DrawWideFan(const uint32_t *vertices,unsigned count,unsigned cull);
@@ -305,6 +307,8 @@ void OFQ2_TextureCacheFlush(void);
  * of_video_acquire_next(). Call OFQ2_NotifyFlipRetired() once acquire
  * succeeds — the retired flip proves all earlier raster work retired. */
 uint32_t OFQ2_FlipTo(int idx);
+/* Read the completion register once without flushing or pumping the queue. */
+int OFQ2_FlipReached(uint32_t token);
 void OFQ2_NotifyFlipRetired(void);
 
 void OFQ2_CacheClean(const void *addr, uint32_t size);

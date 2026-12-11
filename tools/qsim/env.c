@@ -1886,7 +1886,12 @@ int env_init(qenv *E, const char *elf_path, const app_profile *app, const char *
     wr32(E, ENV_SVC_TABLE + 4, 2);
     wr32(E, ENV_SVC_TABLE + 8, ENV_NSVC);
     for (int i = 0; i < ENV_NSVC; i++) {
-        if (i == 64 || i == 65) { wr32(E, ENV_SVC_TABLE + 12 + 4u * (uint32_t)i, 0); continue; }
+        /* Instant presentation has no scanout clock. Advertise the two
+         * optional timing/refresh services as absent for SDK fallback. */
+        if (i == 64 || i == 65 || i == 92 || i == 93) {
+            wr32(E, ENV_SVC_TABLE + 12 + 4u * (uint32_t)i, 0);
+            continue;
+        }
         uint32_t a = ENV_SVC_BASE + 4u * (uint32_t)i;
         wr32(E, ENV_SVC_TABLE + 12 + 4u * (uint32_t)i, a);
         qsim_add_hook(cpu, a);

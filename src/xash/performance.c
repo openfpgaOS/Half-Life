@@ -71,8 +71,16 @@ void HLP_ProfileSave(int begin)
     else save_us += of_time_us() - save_start;
 }
 
+/* The main loop already visits these phase boundaries even with the
+ * readout disabled. Never call the video service from an interrupt. */
+#ifdef HLP_GPU_RENDERER
+void (*hlp_poll_flip)(void);
+#endif
 void HLP_ProfileMark(unsigned stage)
 {
+#ifdef HLP_GPU_RENDERER
+    if (hlp_poll_flip) hlp_poll_flip();
+#endif
     if (!stage) {
         static convar_t *profile;
         if (!profile) profile = Cvar_FindVar("gl_pocket_profile");

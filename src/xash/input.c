@@ -6,7 +6,7 @@
 
 static hlp_input input;
 static unsigned movement;
-static hlp_turn turning, looking;
+static hlp_look_axis turning, looking;
 extern unsigned hlp_engine_frames, hlp_report_interval;
 void hlp_storage_poll(void);
 static void command(unsigned bit, const char *down, const char *up)
@@ -52,13 +52,26 @@ void Platform_RunEvents(void)
 }
 void Platform_MouseMove(float *x, float *y)
 {
+    static int realtime = -1;
+    if (realtime < 0) realtime = Sys_CheckParm("-pocket-realtime-look") != 0;
     float dt = (float)host.frametime;
-    if (dt > 0.1f) dt = 0.1f;
     int game = cls.key_dest == key_game;
-    float turn = hlp_turn_speed(&turning, game ? input.turn : 0.0f, dt, 0.3f, 1.4f);
-    float look = hlp_turn_speed(&looking, game ? input.look : 0.0f, dt, 0.25f, 0.8f);
+    if (realtime) {
+        /* A skipped mouse sample or a transition breaks the hold. Never
+         * accelerate through a pause, menu or level load. */
+        static unsigned next_frame;
+        if (host.framecount != next_frame)
+            turning = looking = (hlp_look_axis){0};
+        next_frame = host.framecount + 1;
+        game = game && cls.state == ca_active && !cls.changelevel && !cls.disable_screen
+                    && !cl.background && !cl.paused && !cl.intermission;
+    } else if (dt > 0.1f) dt = 0.1f;
+    float yaw = hlp_look_delta(&turning, game ? input.turn : 0.0f, game ? input.yaw : 0.0f,
+                               dt, 0.3f, 1.4f);
+    float pitch = hlp_look_delta(&looking, game ? input.look : 0.0f, game ? input.pitch : 0.0f,
+                                 dt, 0.25f, 0.8f);
     /* Engine multiplies mouse motion by sensitivity (default 3): 1 is 119
      * degrees per second. */
-    if (x) *x = game ? (input.yaw + turn) * dt * 1800.0f : 0;
-    if (y) *y = game ? (input.pitch + look) * dt * 1800.0f : 0;
+    if (x) *x = yaw * 1800.0f;
+    if (y) *y = pitch * 1800.0f;
 }

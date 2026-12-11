@@ -40,6 +40,11 @@ typedef struct {
  * held. Returns the average speed over dt seconds, signed. */
 typedef struct { float seconds, direction; } hlp_turn;
 float hlp_turn_speed(hlp_turn *turn, float direction, float dt, float first, float last);
+/* One camera axis has two independent controls. Sample both every frame,
+ * passing zero for both while the camera is inactive to forget held input. */
+typedef struct { hlp_turn button; float stick; } hlp_look_axis;
+float hlp_look_delta(hlp_look_axis *axis, float button, float stick, float dt,
+                     float first, float last);
 void hlp_input_translate(hlp_input_history *history, uint32_t buttons,
                          int16_t lx, int16_t ly, int16_t rx, int16_t ry,
                          int menu, hlp_input *out);

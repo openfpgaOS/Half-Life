@@ -18,16 +18,25 @@ static inline int HLP_StudioDensePositions(hlp_studio_dense_t *restrict d,
     const float *restrict positions,unsigned count,float *restrict lo,float *restrict hi)
 {
     if(!count||count>HLP_STUDIO_DENSE_LIMIT)return 0;
-    for(unsigned k=0;k<3;k++)lo[k]=hi[k]=positions[k];
-    for(unsigned i=0;i<count;i++)for(unsigned k=0;k<3;k++){
-        float v=positions[i*3+k];
-        /* Ordered comparisons reject NaNs/infinities too, without moving
-         * every float through memory to inspect its exponent on RV32F. */
-        if(!(v>=-8388600.0f&&v<=8388600.0f))return 0;
-        if(v<lo[k])lo[k]=v;
-        if(v>hi[k])hi[k]=v;
-        d->xyz[i][k]=(int32_t)lrintf(v*256);
+    float lx=positions[0],ly=positions[1],lz=positions[2],hx=lx,hy=ly,hz=lz;
+    for(unsigned i=0;i<count;i++){
+        float x=positions[3*i],y=positions[3*i+1],z=positions[3*i+2];
+        if(!((fabsf(x)<=8388600.0f)&(fabsf(y)<=8388600.0f)&(fabsf(z)<=8388600.0f)))return 0;
+        lx=fminf(lx,x);ly=fminf(ly,y);lz=fminf(lz,z);
+        hx=fmaxf(hx,x);hy=fmaxf(hy,y);hz=fmaxf(hz,z);
+        d->xyz[i][0]=(int32_t)lrintf(x*256);
+        d->xyz[i][1]=(int32_t)lrintf(y*256);
+        d->xyz[i][2]=(int32_t)lrintf(z*256);
     }
+    lo[0]=lx;lo[1]=ly;lo[2]=lz;
+    hi[0]=hx;hi[1]=hy;hi[2]=hz;
+    /* A zero extreme kept the first sign in the original ordered comparison. */
+    for(unsigned k=0;k<3;k++)if(lo[k]==0||hi[k]==0)
+        for(unsigned i=0;i<count;i++)if(positions[3*i+k]==0){
+            if(lo[k]==0)lo[k]=positions[3*i+k];
+            if(hi[k]==0)hi[k]=positions[3*i+k];
+            break;
+        }
     return 1;
 }
 

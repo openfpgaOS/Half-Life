@@ -32,11 +32,22 @@ static unsigned queued_frames(unsigned free_frames)
     return free_frames < capacity - 1 ? capacity - 1 - free_frames : 0;
 }
 
-/* The mixer marks only ranges it actually zeroed. Any ordinary mixing
- * invalidates the hint. Partial writes and ring wraps still use absolute
- * stream positions, so a later sound cannot inherit a silent buffer tag. */
-void HLP_AudioMarkSilence(int begin,int end)
+/* After a contiguous full ring of silence, every physical sample is already
+ * zero. Ordinary mixing invalidates this proof before changing the ring. */
+void HLP_AudioClearSilence(int begin,int end)
 {
+    const unsigned frames = (unsigned)snd.samples / 2;
+    if (!(silent_valid && begin >= 0 && silent_end == (unsigned)begin &&
+          silent_end - silent_begin >= frames)) {
+        int position = begin;
+        while (position < end) {
+            unsigned offset = (unsigned)position & (frames - 1);
+            unsigned count = (unsigned)end - (unsigned)position;
+            if (count > frames - offset) count = frames - offset;
+            memset((unsigned char *)snd.buffer + offset * 4, 0, count * 4);
+            position += (int)count;
+        }
+    }
     if(begin<0||end<begin){silent_valid=0;return;}
     if(!silent_valid||silent_end!=(unsigned)begin)silent_begin=(unsigned)begin;
     silent_end=(unsigned)end;silent_valid=1;

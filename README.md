@@ -184,6 +184,27 @@ build does not stick; to compare, add for example
 `Assets/halflife/common/halflife.ini`, and restore `ARGS=` after the comparison.
 These diagnostics cover only work that reaches their hooks.
 
+Use `+gl_pocket_profile 3` in `ARGS=` to check frame pacing. Three rows replace
+the world and skin counters. Every half second or so, compare `FPS` (render
+loop completions, including empty frames) with the following observations.
+
+- `PRES` gives OS-reported presentations per second. `REP 18/30` estimates that
+  18 of 30 refreshes repeated the previous image. Repeats are expected when
+  the display refreshes faster than the renderer.
+- `OS LAT` gives the mean time from starting a GPU flip submission to the
+  recorded presentation of that buffer. `N` counts matching samples. `GAP`
+  gives the largest interval between consecutive observed presentation
+  timestamps in the window. Late firmware accounting can shift these times.
+  A dash means no usable measurement. qsim has no physical scanout clock.
+- `Q`, `ACQ` and `SWAP` give average CPU microseconds per render-loop frame
+  inside the queue drain, next-buffer acquisition and previous-swap wait,
+  respectively. Other GPU waits can also contribute to `WAIT`. With
+  `-pocket-early-flip`, `E` counts successful early acquisitions in this
+  window and `ACQ` includes their service time.
+
+Use the same scene for comparisons. The overlay itself adds drawing and
+timer reads. Restore `+gl_pocket_profile 0` to disable it.
+
 The first readout line ends with `T`, the server physics ticks per rendered
 frame. With `sv_fps 25` a slow frame used to run up to seven ticks to catch
 up, which made the next frame slower still; `sv_pocket_maxticks` (default 3,
@@ -201,6 +222,16 @@ which no map warmed since the page pool grew to 42 MiB, because the free-memory
 test still kept everything above 32 MiB free. The sounds of the held weapon are
 read ahead while it is carried. `cl_pocket_async_assets 0` restores demand reads.
 Level loads and saves still block.
+
+To compare presentation timing on the Pocket LCD, add one of these switches
+to `ARGS=` in `Assets/halflife/common/halflife.ini` and restart the game.
+Remove both for the original behavior.
+
+- `-pocket-early-flip` checks for the last GPU flip at main-loop boundaries.
+  Once its fence completes, the game can notify the OS before the next draw.
+  The draw still drains the queue and owns all resource retirement.
+- `-pocket-fixed60` requests the fixed 60.02 Hz raster for comparison with
+  automatic refresh. External displays can already use fixed timing.
 
 Since 2026-12-03 the default is `sv_fps 0`: one physics step per rendered frame,
 as long as the frame and at most `sv_pocket_maxticks` x 40 ms. The fixed 40 ms
@@ -1712,6 +1743,13 @@ crouching in the air reaches higher ledges.
 Turning and looking with the D-pad start slow (a one-frame tap turns 1.3
 degrees) and reach full speed after 0.45 seconds. Auto-aim is on
 (Configuration, Controls, advanced: `sv_aim`); the game ignores it on Hard.
+
+For consistent turning below 10 FPS, add `-pocket-realtime-look` to `ARGS=` in
+`Assets/halflife/common/halflife.ini`. A held D-pad direction or right stick
+then uses the full engine frame time. New presses and reversals keep the
+100 ms limit, and pausing, opening a menu or loading a level resets the hold.
+Remove the flag to restore the 100 ms limit on every frame. This option
+affects the camera only. The world still uses `sv_pocket_maxticks`.
 
 Docked controllers: the sticks move and look, R2 fires, L2 is alternate fire,
 L3 locks crouch until it is pressed again, R3 is the last weapon. Weapon cycling

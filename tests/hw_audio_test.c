@@ -57,6 +57,7 @@ static channel_t channels[MAX_CHANNELS];
 static struct { channel_t *channels; int total_channels; } snd = {channels, MAX_CHANNELS};
 static struct { int background, paused; } cl;
 static struct { int key_dest; } cls;
+static struct { struct { int pfnGetSoundInterface; } dllFuncs; } clgame;
 static struct { float realtime; } host;
 static struct { float value; } sys_timescale = {1}, s_pocket_hardware = {1};
 static struct { float value; } s_pocket_voices = {31};
@@ -205,7 +206,8 @@ static wavdata_t *wave(unsigned samples, unsigned width, unsigned rate, unsigned
 static void issue(int n,sfx_t *sfx)
 {
     S_FreeChannel(&channels[n]);
-    channels[n]=(channel_t){.sfx=sfx,.leftvol=255,.rightvol=173,.basePitch=100};
+    channels[n]=(channel_t){.leftvol=255,.rightvol=173,.basePitch=100};
+    HLP_HWAudioSetSound(&channels[n], sfx);
 }
 static void reset(void)
 {
@@ -222,6 +224,18 @@ static void dispose(wavdata_t *w) { HLP_HWAudioForget(w);free(w); }
 
 int main(void)
 {
+    /* Skip a sparse word, never visit a marked slot past the live limit,
+     * and enumerate every slot for clients that can edit the array directly. */
+    HLP_HWAudioSetSound(&channels[35], (sfx_t *)&channels[0]);
+    assert(HLP_HWAudioNext(0) == 35);
+    snd.total_channels = 34;
+    assert(HLP_HWAudioNext(0) == MAX_CHANNELS);
+    clgame.dllFuncs.pfnGetSoundInterface = 1;
+    assert(HLP_HWAudioNext(3) == 3);
+    clgame.dllFuncs.pfnGetSoundInterface = 0;
+    snd.total_channels = MAX_CHANNELS;
+    HLP_HWAudioSetSound(&channels[35], NULL);
+
     services.count=(sizeof(services)-offsetof(struct of_services_table,video_init))/sizeof(void *);
     services.mixer_alloc_for_group_h=play;services.mixer_stop_h=stop;
     services.mixer_handle_active=active;services.mixer_get_position_h=position;

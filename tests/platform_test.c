@@ -61,6 +61,35 @@ static void fresh(uint32_t buttons)
     poll(buttons, 0);
 }
 
+static void check_camera(void)
+{
+    hlp_look_axis axis = {0};
+    const float first = 0.3f, last = 1.4f;
+    /* First press, even after a stall, is the original 100 ms tap. */
+    hlp_turn reference = {0};
+    float tap = hlp_turn_speed(&reference, 1, 0.1f, first, last) * 0.1f;
+    assert(hlp_look_delta(&axis, 1, 0, 0.2f, first, last) == tap);
+    /* Hold for another 900 ms at variable frame times, crossing the ramp. */
+    const float frames[] = {0.15f, 0.2f, 0.12f, 0.03f, 0.2f, 0.2f};
+    float angle = tap;
+    for (unsigned i = 0; i < sizeof(frames) / sizeof(*frames); ++i)
+        angle += hlp_look_delta(&axis, 1, 0, frames[i], first, last);
+    assert(fabsf(angle - (last - 0.45f * (last - first) / 2)) < 1e-5f);
+    assert(hlp_look_delta(&axis, -1, 0, 0.15f, first, last) == -tap);
+    assert(hlp_look_delta(&axis, 0, 0, 0.25f, first, last) == 0);
+    assert(hlp_look_delta(&axis, 1, 0, 0.15f, first, last) == tap);
+
+    /* A new button cannot borrow a held stick's extra time or vice versa. */
+    axis = (hlp_look_axis){0};
+    assert(hlp_look_delta(&axis, 0, 1, 0.2f, first, last) == 0.1f);
+    assert(hlp_look_delta(&axis, 1, 1, 0.2f, first, last) == tap + 0.2f);
+    float held = hlp_turn_speed(&reference, 1, 0.2f, first, last) * 0.2f;
+    assert(hlp_look_delta(&axis, 1, -1, 0.2f, first, last) == held - 0.1f);
+    assert(hlp_look_delta(&axis, 0, -0.5f, 0.15f, first, last) == -0.075f);
+    assert(hlp_look_delta(&axis, 0, 0, 0.25f, first, last) == 0);
+    assert(hlp_look_delta(&axis, 0, -1, 0.15f, first, last) == -0.1f);
+}
+
 static void check_controls(void)
 {
     const struct { uint32_t button, plain, shifted; } map[] = {
@@ -160,6 +189,7 @@ int main(void)
     assert(hlp_selftest() == 0);
     check_resampler();
     check_controls();
+    check_camera();
     unsigned char bytes[80] = {'P','A','C','K',16,0,0,0,64,0,0,0,'t','e','s','t'};
     memcpy(bytes + 16, "valve/probe.txt", 16);
     bytes[72] = 12;

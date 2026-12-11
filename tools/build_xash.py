@@ -1677,12 +1677,34 @@ static void SV_RunLightStyles( void )
             "\tnumChanges += HLP_DeltaWriteFields(msg,pField,dt->numFields,from,to,timebase);")),
         (weapon, weapon.replace("\t// activate fields and call custom encode func\n",
          "\tif( !memcmp(from,to,sizeof(*to)) ) return;\n\n\t// activate fields and call custom encode func\n")),
-        ("\tfromF = toF = 0;", """    // Equal input representations imply equal encoded numeric values.
-    // Use the declared field size so byte/short/string fields stay in bounds.
-    if( pField->size == 4 && !(pField->flags & DT_STRING) &&
-        *(const uint32_t *)((const byte *)from+pField->offset) ==
-        *(const uint32_t *)((const byte *)to+pField->offset) ) return true;
-\tfromF = toF = 0;""")])
+        ("static qboolean Delta_CompareField(", "static qboolean Delta_CompareFieldEncoded("),
+        ("int Delta_TestBaseline(", """static inline __attribute__((always_inline)) qboolean
+Delta_CompareField( delta_t *field, const void *from, const void *to )
+{
+    if( field->bInactive ) return true;
+    const byte *a = (const byte *)from + field->offset;
+    const byte *b = (const byte *)to + field->offset;
+    const unsigned flags = field->flags;
+    if( field->size == 4 && !(flags & DT_STRING) )
+    {
+        const uint32_t x = *(const uint32_t *)a, y = *(const uint32_t *)b;
+        if( x == y ) return true;
+        // The upstream angle/float comparison uses the raw bits directly.
+        if( !(flags & (DT_BYTE | DT_SHORT | DT_INTEGER)) && (flags & (DT_ANGLE | DT_FLOAT)) )
+            return false;
+    }
+    else if( flags & DT_BYTE )
+    {
+        if( *a == *b ) return true;
+    }
+    else if( flags & DT_SHORT )
+    {
+        if( *(const uint16_t *)a == *(const uint16_t *)b ) return true;
+    }
+    return Delta_CompareFieldEncoded( field, from, to );
+}
+
+int Delta_TestBaseline(""")])
     overlay.patch("engine/common/host.c", [
         # Errors go to the console, not behind the loading screen.
         ('\tCon_Printf( "Host_EndGame: %s\\n", string );',
@@ -2050,6 +2072,16 @@ static int CL_TempEntAddEntity( cl_entity_t *pEntity )\n{\n\tvec3_t mins, maxs;\
         ("\t\tif( dl->radius <= 0 )\n\t\t\tmemset( dl, 0, sizeof( *dl ));\n\t}\n}\n\ndlight_t *CL_GetDynamicLight",
          "\t\tif( dl->radius <= 0 )\n\t\t\tmemset( dl, 0, sizeof( *dl ));\n\t}\n\thlp_elight_limit = limit;\n}\n\ndlight_t *CL_GetDynamicLight")])
     overlay.patch("engine/client/sound/s_main.c", [
+        ('// update spatialization for static and dynamic sounds\n\tfor( int i = NUM_AMBIENTS; i < snd.total_channels; i++ )',
+         '// update spatialization for static and dynamic sounds\n\tfor( int i = HLP_HWAudioNext(NUM_AMBIENTS); i < MAX_CHANNELS; i = HLP_HWAudioNext(i + 1) )'),
+        # Mark immediately after a start or restore publishes its sound, including
+        # static/ambient sounds; loading a wave can service audio recursively.
+        ('target_chan->sfx = target_chan->words[target_chan->word_index].sfx;',
+         'HLP_HWAudioSetSound(target_chan, target_chan->words[target_chan->word_index].sfx);'),
+        ('target_chan->sfx = sfx;', 'HLP_HWAudioSetSound(target_chan, sfx);'),
+        ('ch->sfx = sfx;', 'HLP_HWAudioSetSound(ch, sfx);'),
+        ('chan->sfx = S_GetSfxByHandle( snd.ambient_sfx[i] );',
+         'HLP_HWAudioSetSound(chan, S_GetSfxByHandle( snd.ambient_sfx[i] ));'),
         # Choosing a channel only compares remaining times. It read every word
         # still to come of a playing announcement, up to nine in one frame.
         ("\t\t\tif( !( sc = S_LoadSound( ch->words[i].sfx )))\n\t\t\t\tbreak;\n\n\t\t\tend = ch->words[i].end;\n\n\t\t\tif( end )\n\t\t\t\tremaining += sc->samples * 0.01f * end;\n\t\t\telse remaining += sc->samples;",
@@ -2356,7 +2388,8 @@ void S_PocketDiscardCache( void )
 
 void S_BeginRegistration( void )""")])
     overlay.patch("engine/client/sound/s_vox.c", [
-        ('#include "sound.h"', '#include "sound.h"\nextern void HLP_SoundCacheRetire(sfx_t *);\nextern void HLP_PrefetchSound(sfx_t *);'),
+        ('ch->sfx = ch->words[0].sfx;', 'HLP_HWAudioSetSound(ch, ch->words[0].sfx);'),
+        ('#include "sound.h"', '#include "sound.h"\n#include "hw_audio.h"\nextern void HLP_SoundCacheRetire(sfx_t *);\nextern void HLP_PrefetchSound(sfx_t *);'),
         ('void VOX_LoadWord( channel_t *ch )', '#include "pocket_vox_range.inc"\nvoid VOX_LoadWord( channel_t *ch )'),
         ('void VOX_LoadSound( channel_t *ch, const char *pszin )', '#include "pocket_vox_prefetch.inc"\nvoid VOX_LoadSound( channel_t *ch, const char *pszin )'),
         ('\tch->data = data;', '''\tch->data = data;
@@ -2408,6 +2441,9 @@ void *_Mem_Alloc( poolhandle_t poolptr, size_t size, qboolean clear, const char 
     # boundary computed by the original double-precision outer mixer.
     macro_lines = lambda lines: " \\\n".join(lines)
     overlay.patch("engine/client/sound/s_mix.c", [
+        ('for( int i = 0; i < snd.total_channels; i++ )',
+         'for( int i = HLP_HWAudioNext(0); i < MAX_CHANNELS; i = HLP_HWAudioNext(i + 1) )'),
+        ('chan->sfx = chan->words[chan->word_index].sfx;', 'HLP_HWAudioSetSound(chan, chan->words[chan->word_index].sfx);'),
         # Rate-1 mixers: the volumes and each source sample are loop-invariant
         # or read once; pbuf never aliases them. Keep them in registers instead
         # of reloading after every paint-buffer store (same integer results).
@@ -2446,6 +2482,7 @@ void *_Mem_Alloc( poolhandle_t poolptr, size_t size, qboolean clear, const char 
     // Hardware effects run independently. With no fallback/raw channel,
     // only feed silence to the stream clock; avoid clearing two int32 paint
     // buffers, scanning channels, applying gain and clamping every sample.
+    if(clgame.dllFuncs.pfnGetSoundInterface) HLP_AudioMarkMixed(); // An extension can write the shared paint ring.
     const int hlp_silent = HLP_HWAudioStreamSilent();
     if( hlp_silent == 2 )
     {
@@ -2464,14 +2501,7 @@ void *_Mem_Alloc( poolhandle_t poolptr, size_t size, qboolean clear, const char 
             if( hlp_started )
                 hlp_started = HLP_HWAudioSilentChannels();
             SNDDMA_BeginPainting();
-            while( painted < end )
-            {
-                int offset = painted & (snd.samples / 2 - 1);
-                int count = Q_min(end - painted, snd.samples / 2 - offset);
-                memset(snd.buffer + offset * 4, 0, count * 4);
-                painted += count;
-            }
-            HLP_AudioMarkSilence(snd.paintedtime,end);
+            HLP_AudioClearSilence(painted,end);
             SNDDMA_Submit();
             snd.paintedtime = end;
         }
@@ -2479,15 +2509,9 @@ void *_Mem_Alloc( poolhandle_t poolptr, size_t size, qboolean clear, const char 
     }
     if( hlp_silent )
     {
-        int silence_begin=snd.paintedtime;
-        while( snd.paintedtime < endtime )
-        {
-            int offset = snd.paintedtime & (snd.samples / 2 - 1);
-            int count = Q_min(endtime - snd.paintedtime, snd.samples / 2 - offset);
-            memset(snd.buffer + offset * 4, 0, count * 4);
-            snd.paintedtime += count;
-        }
-        HLP_AudioMarkSilence(silence_begin,snd.paintedtime);
+        int end = Q_max(snd.paintedtime,endtime);
+        HLP_AudioClearSilence(snd.paintedtime,end);
+        snd.paintedtime = end;
         SNDDMA_Submit();
         return;
     }

@@ -31,6 +31,7 @@
 #include "of_caps.h"
 #include "of_emit_q2.h"	/* OFQ2 triangle GPU (3D world, Stage 4) */
 #include "of_world.h"
+#include "pocket_early_flip.h"
 #include "of_fastram.h"	/* OF_FASTTEXT: hottest renderer kernels in app BRAM */
 
 /* Share the engine's reusable page arena. Reserving a second independent
@@ -136,6 +137,10 @@ static cvar_t *ofgl_world_cv, *ofgl_geometry_cv,*hlp_fetch_cv,*hlp_indexed_cv,*h
 static int ofgl_gpu_pending = 0;	/* GPU 3D queued; drain before any CPU 2D blit */
 static int hlp_draw_index=-1,hlp_flip_index=-1,hlp_flip_outstanding;
 static uint32_t hlp_flip_fence;
+extern void (*hlp_poll_flip)(void);
+static hlp_flip_cache hlp_early;
+static int hlp_fixed_refresh;
+
 static unsigned hlp_async_flips,hlp_texture_copies,hlp_retire_stalls;
 #define HLP_MODEL_FRAME hlp_async_flips
 static void hlp_gl_acquire(void);
@@ -4618,6 +4623,20 @@ ofgl_noop(void)
 #include "pocket_gl_world.inc"
 #include "pocket_gl_performance.inc"
 
+static void hlp_poll_completed_flip(void)
+{
+    if (!hlp_flip_fence || hlp_early.fence) return;
+    int measure = hlp_pacing_enabled() && hlp_profile_mode == 3;
+    uint32_t start = measure ? of_time_us() : 0;
+    hlp_try_acquire(&hlp_early, hlp_flip_index, hlp_flip_fence);
+    if (measure && hlp_early.fence) {
+        uint32_t elapsed = of_time_us() - start;
+        hlp_window.pace.acquire += elapsed;
+        hlp_window.pace.early++;
+        hlp_profile_present_wait += elapsed;
+    }
+}
+
 void *
 HLP_GL_GetProcAddress(const char *proc)
 {
@@ -4802,6 +4821,7 @@ HLP_GL_Init(void *win)
     HLP_GL_StudioLODInit();
 	for(unsigned i=0;i<6;i++)hlp_profile_text[i][0]=0;
 	hlp_frame_histogram_reset(&hlp_frame_hist);
+	hlp_profile_mode=0;
 	hlp_fragment_cv = Cvar_Get("gl_pocket_fragment", "1", 0);
 	hlp_light_cv = Cvar_Get("gl_pocket_lightmaps", "6", 0);
 	hlp_weapon_cv = Cvar_Get("gl_pocket_weapon", "1", 0);
@@ -4876,6 +4896,11 @@ HLP_GL_Init(void *win)
 	Com_Printf("of_gl1: framebuffer %dx%d RGB565 truecolor; 2D HUD + GPU-raster 3D\n",
 		ofgl_fb_width, ofgl_fb_height);
 	hlp_draw_index=OFQ2_Supports(OFQ2_CAP_FLIP)?of_video_acquire_next(-1,0):-1;
+    hlp_early.fence = 0;
+    hlp_poll_flip = hlp_draw_index >= 0 && gEngfuncs.Sys_CheckParm("-pocket-early-flip")
+                  ? hlp_poll_completed_flip : NULL;
+    hlp_fixed_refresh = gEngfuncs.Sys_CheckParm("-pocket-fixed60") != 0;
+    if (hlp_fixed_refresh) of_video_set_refresh_vtotal(OF_VIDEO_VTOTAL_60HZ);
 	hlp_zone_set_reclaimer(hlp_lit_reclaim);
 	if(gEngfuncs.Sys_CheckParm("-pocket-frame-texture-test"))hlp_frame_texture_test();
 	return true;
@@ -4887,8 +4912,16 @@ static void hlp_gl_acquire(void)
     /* The kernel waits for the flip fence without pumping the SDK queue: the
      * CMD_FLIP (and everything before it) must be in the ring first. */
     OFQ2_QueueDrain();
-    int next=of_video_acquire_next(hlp_flip_index,hlp_flip_fence);
-    if(hlp_profile_enabled())hlp_profile_present_wait+=of_time_us()-started;
+    uint32_t drained=hlp_pacing_enabled()?of_time_us():0;
+    int next=hlp_take_buffer(&hlp_early,hlp_flip_index,hlp_flip_fence);
+    if(hlp_profile_enabled()){
+        uint32_t done=of_time_us();
+        hlp_profile_present_wait+=done-started;
+        if(hlp_pacing_enabled()){
+            hlp_window.pace.drain+=drained-started;
+            hlp_window.pace.acquire+=done-drained;
+        }
+    }
     if(next<0||next>2)gEngfuncs.Host_Error("Pocket GPU: acquire failed (%d)",next);
     OFQ2_NotifyFlipRetired();ofgl_gpu_pending=0;
     hlp_texture_frame++; /* every draw of earlier frames has retired */
@@ -4944,7 +4977,8 @@ HLP_GL_EndFrame(void)
 		 * frames between two levels and while the menu opens. Keep the
 		 * picture on screen instead of showing the cleared gray buffer. */
 		if(!ofgl_framebuffer){
-			of_video_wait_flip();
+			hlp_profile_swap_wait();
+			hlp_pacing_sample(-1);
 			hlp_profile_frame();
 			return;
 		}
@@ -4955,10 +4989,9 @@ HLP_GL_EndFrame(void)
 			/* No queue drain here: this waits for the previous frame's swap,
 			 * whose CMD_FLIP retired at this frame's acquire (ofgl_fb above).
 			 * Draining would block on this frame's own commands. */
-			uint32_t started=hlp_profile_enabled()?of_time_us():0;
-			of_video_wait_flip();
-			if(hlp_profile_enabled())hlp_profile_present_wait+=of_time_us()-started;
+			hlp_profile_swap_wait();
 		}
+		hlp_pacing_sample(hlp_draw_index);
 		hlp_flip_index=hlp_draw_index;
 		hlp_flip_fence=OFQ2_FlipTo(hlp_draw_index);
 		if(!hlp_flip_fence)gEngfuncs.Host_Error("Pocket GPU: flip submission failed");
@@ -4977,6 +5010,7 @@ HLP_GL_EndFrame(void)
 		ofgl_gpu_pending = 0;
 	}
 
+	hlp_pacing_sample(-1);
 	of_video_flip();
 	hlp_profile_frame();
 	hlp_gl_reveal_first_frame();
@@ -4995,6 +5029,10 @@ HLP_GL_EndFrame(void)
 void
 HLP_GL_Shutdown(void)
 {
+    hlp_poll_flip = NULL;
+    hlp_early.fence = 0;
+    if (hlp_fixed_refresh) of_video_set_refresh_vtotal(OF_VIDEO_VTOTAL_AUTO);
+    hlp_fixed_refresh = 0;
     extern void HLP_GL_StudioLODStats(void);
     HLP_GL_StudioLODStats();
     { extern void HLP_DetailStats(void); HLP_DetailStats(); }

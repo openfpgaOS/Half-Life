@@ -507,20 +507,8 @@ static int hlp_studio_skin_packet(const hlp_topology_entry *e,const hlp_array_pa
     hlp_model_flush();
     if(ofgl_batch_alpha!=255){ofgl_setup_tri_state(ofgl_batch_tex,255);ofgl_batch_alpha=255;}
     hlp_gpu_offset_setup();
-    hlp_gpu_list_t lists[8];unsigned pending=0;
-    for(unsigned i=0;i<tag->groups;i++){
-        lists[pending++]=(hlp_gpu_list_t){hlp_pose_words[hlp_pose_tags[hlp_rig.pose].matrix[tag->bones[i]]],27};
-        lists[pending++]=(hlp_gpu_list_t){words+tag->begin[i],tag->begin[i+1]-tag->begin[i]};
-        /* Leave the final bone with the triangle list, so each submission
-         * starts with an explicit matrix and needs no dummy world matrix. */
-        if(pending==8&&i+1<tag->groups){if(!HLP_GPU_DrawObjectLists(lists,pending))__builtin_trap();pending=0;}
-    }
-    if(pending==8){
-        if(!HLP_GPU_DrawObjectLists(lists,6))__builtin_trap();
-        lists[0]=lists[6];lists[1]=lists[7];pending=2;
-    }
-    lists[pending++]=(hlp_gpu_list_t){words+tag->tri_at,tag->words-tag->tri_at};
-    if(!HLP_GPU_DrawObjectLists(lists,pending))__builtin_trap();
+    if(!HLP_GPU_DrawSkinLists(hlp_pose_words,hlp_pose_tags[hlp_rig.pose].matrix,
+        tag->bones,tag->begin,tag->groups,words,tag->words))__builtin_trap();
     const unsigned epoch=HLP_GPU_ReadEpoch();owner->epoch=epoch;owner->age=++hlp_model_age;owner->frame=HLP_MODEL_FRAME;hlp_pose_tags[hlp_rig.pose].epoch=epoch;
     /* A ring reservation may finish older work before publishing these
      * lists. The cohort must protect the newly queued reads in that epoch. */

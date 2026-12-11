@@ -882,6 +882,17 @@ OFQ2_FlipTo(int idx)
 	return of_gpu_flip_to(idx);
 }
 
+int
+OFQ2_FlipReached(uint32_t token)
+{
+#ifdef OF_PC
+    (void)token;
+    return 0;
+#else
+    return ofq2_ready && (int32_t)(GPU_FENCE_REACHED - token) >= 0;
+#endif
+}
+
 void
 OFQ2_NotifyFlipRetired(void)
 {
@@ -1692,6 +1703,36 @@ int HLP_GPU_DrawLists(const hlp_gpu_list_t *lists,unsigned count)
 {return hlp_draw_lists(lists,count,0);}
 int HLP_GPU_DrawObjectLists(const hlp_gpu_list_t *lists,unsigned count)
 {return hlp_draw_lists(lists,count,1);}
+
+int HLP_GPU_DrawSkinLists(const uint32_t poses[][32],const uint16_t *matrix,
+    const uint8_t *bones,const uint16_t *begin,unsigned groups,const uint32_t *packet,unsigned total)
+{
+    /* The skin packet builder records one complete upload for each bone,
+     * followed by the indices. Each pose is a complete 27-word matrix.
+     * A single reservation keeps those lists adjacent, including at wrap. */
+    if(!OFQ2_Supports(HLP_GPU_CAP_INDEXED_FETCH)||!ofq2_tristate_valid||ofq2_tristate_dirty||
+       !groups||groups>32||total>256||begin[groups]>=total)return 0;
+    const unsigned count=6*groups;
+    _gpu_stream_reserve_words(count);
+    uint32_t *w=_gpu_ring_claim();
+    unsigned first=begin[0];
+    for(unsigned i=0;i<groups;i++){
+        /* The index commands follow the last vertex upload in this same
+         * immutable packet. Let the last fetch cover both command ranges. */
+        const unsigned next=i+1==groups?total:begin[i+1];
+        *w++=0x65000002u;
+        *w++=(uintptr_t)poses[matrix[bones[i]]]&0x03ffffffu;
+        *w++=27;
+        *w++=0x65000002u;
+        *w++=(uintptr_t)(packet+first)&0x03ffffffu;
+        *w++=next-first;
+        first=next;
+    }
+    _gpu_ring_commit(count);
+    ofq2_pending=true;
+    ofq2_objstate_valid=false;
+    return 1;
+}
 
 int HLP_GPU_DrawWideBatch(const uint32_t *vertices,unsigned count,
     const uint32_t *triangles,unsigned triangle_count)

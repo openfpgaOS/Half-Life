@@ -33,6 +33,20 @@ float hlp_turn_speed(hlp_turn *turn, float direction, float dt, float first, flo
     return direction * turned / dt;
 }
 
+float hlp_look_delta(hlp_look_axis *axis, float button, float stick, float dt,
+                     float first, float last)
+{
+    /* On a slow frame we cannot tell when a new input began. Keep the
+     * original tap limit on each control separately, including reversals. */
+    float tap = dt > 0.1f ? 0.1f : dt;
+    float button_dt = button == axis->button.direction ? dt : tap;
+    float stick_dt = stick * axis->stick > 0.0f ? dt : tap;
+    axis->stick = stick;
+    float speed = hlp_turn_speed(&axis->button, button, button_dt, first, last);
+    if (button_dt == stick_dt) return (stick + speed) * button_dt;
+    return stick * stick_dt + speed * button_dt;
+}
+
 /* A button's action is decided when it goes down: Select pressed or released
  * later does not change what a held button does. So fire can be held while
  * Select + Up looks up, and letting go of Select never turns alternate fire

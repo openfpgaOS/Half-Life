@@ -67,7 +67,7 @@ int HLP_HWAudioStreamSilent(void)
     for(int i = 0; i < snd.max_raw_channels; ++i)
         if(snd.raw_channels[i]) return 0;
     int result = 1, sp = -1, ingame = 0, count = 0;
-    for(int i = 0; i < snd.total_channels; ++i) { /* at most MAX_CHANNELS */
+    for(int i = HLP_HWAudioNext(0); i < MAX_CHANNELS; i = HLP_HWAudioNext(i + 1)) {
         const channel_t *ch = &snd.channels[i];
         if(!ch->sfx || hlp_hw_channels[i].choice == 1) continue; /* HLP_HWAudioOwns */
         if(cl.background && cls.key_dest == key_console) return 0;

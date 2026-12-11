@@ -106,10 +106,20 @@ static int HLP_GPU_DrawLists(const hlp_gpu_list_t *lists,unsigned count)
     }
     return 1;
 }
-static int HLP_GPU_DrawObjectLists(const hlp_gpu_list_t *lists,unsigned count)
+static int HLP_GPU_DrawSkinLists(const uint32_t poses[][32],const uint16_t *matrix,
+    const uint8_t *bones,const uint16_t *begin,unsigned groups,const uint32_t *packet,unsigned total)
 {
-    assert(lists[0].count==27&&lists[0].words[0]==0x5000001au);
-    return HLP_GPU_DrawLists(lists,count);
+    assert(groups>0&&groups<=32&&begin[0]==0&&begin[groups]<total&&total<=256);
+    for(unsigned i=0;i<groups;i++){
+        const hlp_gpu_list_t pair[]={
+            {poses[matrix[bones[i]]],27},
+            {packet+begin[i],(i+1==groups?total:begin[i+1])-begin[i]}
+        };
+        assert(pair[0].words[0]==0x5000001au);
+        assert(pair[1].count>0&&pair[1].words[0]==(0x5d000000u|(unsigned)(begin[i+1]-begin[i]-1)));
+        HLP_GPU_DrawLists(pair,2);
+    }
+    return 1;
 }
 #include "pocket_model_packets.inc"
 #include "pocket_studio_skin.inc"
