@@ -93,8 +93,8 @@ static void check_camera(void)
 static void check_controls(void)
 {
     const struct { uint32_t button, plain, shifted; } map[] = {
-        {HLP_A, HLP_JUMP, HLP_LAST_WEAPON}, {HLP_B, HLP_ATTACK, HLP_ATTACK2},
-        {HLP_X, HLP_USE, HLP_FLASHLIGHT}, {HLP_Y, HLP_DUCK, HLP_RELOAD},
+        {HLP_A, HLP_ATTACK, HLP_ATTACK2}, {HLP_B, HLP_USE, HLP_LAST_WEAPON},
+        {HLP_X, HLP_JUMP, HLP_FLASHLIGHT}, {HLP_Y, HLP_DUCK, HLP_RELOAD},
         {HLP_L, 0, HLP_PREV_WEAPON}, {HLP_R, 0, HLP_NEXT_WEAPON},
         {HLP_START, HLP_MENU, HLP_QUICKSAVE}, {HLP_R2, HLP_ATTACK, HLP_ATTACK},
         {HLP_L2, HLP_ATTACK2, HLP_ATTACK2}, {HLP_R3, HLP_LAST_WEAPON, HLP_LAST_WEAPON},
@@ -136,23 +136,53 @@ static void check_controls(void)
         poll(b, 0);
         assert(!in.held && !in.pressed);
     }
+    /* R1 gives the face buttons their second action, decided on the press. */
+    const struct { uint32_t button, held; float look; } raised[] = {
+        {HLP_A, 0, -1}, {HLP_B, 0, 1}, {HLP_X, HLP_NEXT_WEAPON, 0}, {HLP_Y, HLP_PREV_WEAPON, 0}};
+    for (unsigned i = 0; i < 4; ++i) {
+        fresh(HLP_R);
+        assert(!in.held && in.look == 0);
+        poll(HLP_R | raised[i].button, 0);
+        assert(in.held == raised[i].held && in.pressed == raised[i].held && in.look == raised[i].look);
+        poll(raised[i].button, 0);
+        assert(in.held == raised[i].held && !in.pressed && in.look == raised[i].look);
+        poll(0, 0);
+        assert(!in.held && in.look == 0);
+        /* Select wins over R1. */
+        fresh(HLP_R | HLP_SELECT);
+        poll(HLP_R | HLP_SELECT | raised[i].button, 0);
+        assert(in.look == 0 && !(in.held & raised[i].held & ~HLP_NEXT_WEAPON));
+    }
+    /* L1 turns the d-pad's turn into a strafe while it is held. */
+    fresh(HLP_RIGHT);
+    assert(in.turn == 1 && in.strafe == 0);
+    poll(HLP_RIGHT | HLP_L, 0);
+    assert(in.turn == 0 && in.strafe == 1 && !in.held);
+    poll(HLP_LEFT | HLP_L, 0);
+    assert(in.turn == 0 && in.strafe == -1);
+    poll(HLP_LEFT, 0);
+    assert(in.turn == -1 && in.strafe == 0);
     /* Vents, crouch-jump, long jump. */
     fresh(HLP_Y);
-    poll(HLP_Y | HLP_UP | HLP_R, 0);
+    poll(HLP_Y | HLP_UP | HLP_L | HLP_RIGHT, 0);
     assert(in.held == HLP_DUCK && in.forward == 1 && in.strafe == 1);
-    poll(HLP_Y | HLP_UP | HLP_A, 0);
+    poll(HLP_Y | HLP_UP | HLP_X, 0);
     assert(in.held == (HLP_DUCK | HLP_JUMP) && in.pressed == HLP_JUMP && in.forward == 1);
-    /* Aim up while firing. */
-    fresh(HLP_B);
-    poll(HLP_B | HLP_SELECT | HLP_UP, 0);
+    /* Aim up and down while firing. */
+    fresh(HLP_A);
+    poll(HLP_A | HLP_SELECT | HLP_UP, 0);
     assert(in.held == HLP_ATTACK && in.look == -1 && in.forward == 0);
-    poll(HLP_B | HLP_SELECT | HLP_DOWN, 0);
+    poll(HLP_A | HLP_SELECT | HLP_DOWN, 0);
+    assert(in.held == HLP_ATTACK && in.look == 1);
+    fresh(HLP_A);
+    poll(HLP_A | HLP_R, 0);
+    poll(HLP_A | HLP_R | HLP_B, 0);
     assert(in.held == HLP_ATTACK && in.look == 1);
     /* Walking goes on through a level change that closes and opens the game. */
-    fresh(HLP_UP | HLP_L);
-    poll(HLP_UP | HLP_L, 1);
-    poll(HLP_UP | HLP_L, 0);
-    assert(in.forward == 1 && in.strafe == -1 && !in.held);
+    fresh(HLP_UP | HLP_L | HLP_LEFT);
+    poll(HLP_UP | HLP_L | HLP_LEFT, 1);
+    poll(HLP_UP | HLP_L | HLP_LEFT, 0);
+    assert(in.forward == 1 && in.strafe == -1 && in.turn == 0 && !in.held);
     /* A press in the poll that changes the context counts. */
     fresh(0);
     poll(HLP_A, 1);

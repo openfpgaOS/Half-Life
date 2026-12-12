@@ -33,6 +33,7 @@ typedef struct {
     uint32_t held;      /* actions of the last poll */
     uint32_t buttons;   /* raw buttons of the last poll */
     uint32_t shifted;   /* held buttons that went down while Select was held */
+    uint32_t raised;    /* held face buttons that went down while R1 was held */
     uint32_t dead;      /* held buttons that do nothing until pressed again */
     int menu, crouch;   /* last poll's context; crouch locked by L3 */
 } hlp_input_history;

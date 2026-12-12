@@ -47,19 +47,27 @@ float hlp_look_delta(hlp_look_axis *axis, float button, float stick, float dt,
     return stick * stick_dt + speed * button_dt;
 }
 
-/* A button's action is decided when it goes down: Select pressed or released
- * later does not change what a held button does. So fire can be held while
- * Select + Up looks up, and letting go of Select never turns alternate fire
- * into fire. */
+/* The Quake port's layout: A fires, B uses, X jumps, Y crouches, L1 + Left
+ * or Right strafes, R1 + A/B looks up/down and R1 + X/Y picks the next or
+ * previous weapon. Select gives the extras Half-Life needs on top.
+ *
+ * A face button's action is decided when it goes down: Select or R1 pressed
+ * or released later does not change what a held button does. So fire can be
+ * held while R1 + B or Select + Up aims, and letting go of Select never turns
+ * alternate fire into fire. L1 is read live, like a run key: pressing it
+ * under a held Left or Right turns the turn into a strafe. */
 void hlp_input_translate(hlp_input_history *history, uint32_t buttons,
                          int16_t lx, int16_t ly, int16_t rx, int16_t ry,
                          int menu, hlp_input *out)
 {
     memset(out, 0, sizeof(*out));
     uint32_t down = buttons & ~history->buttons;
+    const uint32_t faces = HLP_A | HLP_B | HLP_X | HLP_Y;
     history->shifted &= buttons;
+    history->raised &= buttons;
     history->dead &= buttons;
     if (buttons & HLP_SELECT) history->shifted |= down;
+    else if (buttons & HLP_R) history->raised |= down & faces;
     menu = menu != 0;
     if (menu != history->menu) {
         /* A button held from the game must not press something in the menu,
@@ -71,7 +79,8 @@ void hlp_input_translate(hlp_input_history *history, uint32_t buttons,
         history->menu = menu;
     }
     uint32_t live = buttons & ~history->dead;
-    uint32_t plain = live & ~history->shifted, shifted = live & history->shifted;
+    uint32_t shifted = live & history->shifted, raised = live & history->raised;
+    uint32_t plain = live & ~history->shifted & ~history->raised;
     if (menu) {
         if (live & HLP_A) out->held |= HLP_ACCEPT;
         if (live & HLP_B) out->held |= HLP_BACK;
@@ -82,8 +91,8 @@ void hlp_input_translate(hlp_input_history *history, uint32_t buttons,
         if (live & HLP_RIGHT) out->held |= HLP_MENU_RIGHT;
     } else {
         static const struct { uint32_t button, plain, shifted; } map[] = {
-            {HLP_A, HLP_JUMP, HLP_LAST_WEAPON}, {HLP_B, HLP_ATTACK, HLP_ATTACK2},
-            {HLP_X, HLP_USE, HLP_FLASHLIGHT}, {HLP_Y, HLP_DUCK, HLP_RELOAD},
+            {HLP_A, HLP_ATTACK, HLP_ATTACK2}, {HLP_B, HLP_USE, HLP_LAST_WEAPON},
+            {HLP_X, HLP_JUMP, HLP_FLASHLIGHT}, {HLP_Y, HLP_DUCK, HLP_RELOAD},
             {HLP_L, 0, HLP_PREV_WEAPON}, {HLP_R, 0, HLP_NEXT_WEAPON},
             {HLP_START, HLP_MENU, HLP_QUICKSAVE},
             /* Docked controllers only. */
@@ -93,13 +102,18 @@ void hlp_input_translate(hlp_input_history *history, uint32_t buttons,
             if (plain & map[i].button) out->held |= map[i].plain;
             if (shifted & map[i].button) out->held |= map[i].shifted;
         }
+        if (raised & HLP_X) out->held |= HLP_NEXT_WEAPON;
+        if (raised & HLP_Y) out->held |= HLP_PREV_WEAPON;
         /* A stick cannot be moved well while it is pressed in: L3 locks. */
         if (down & HLP_L3) history->crouch = !history->crouch;
         if (history->crouch) out->held |= HLP_DUCK;
         out->forward = clamp_axis((float)!!(plain & HLP_UP) - (float)!!(plain & HLP_DOWN) - axis(ly));
-        out->strafe = clamp_axis((float)!!(plain & HLP_R) - (float)!!(plain & HLP_L) + axis(lx));
-        out->turn = (float)!!(live & HLP_RIGHT) - (float)!!(live & HLP_LEFT);
-        out->look = (float)!!(shifted & HLP_DOWN) - (float)!!(shifted & HLP_UP);
+        float dpad = (float)!!(live & HLP_RIGHT) - (float)!!(live & HLP_LEFT);
+        int strafe = (plain & HLP_L) != 0;
+        out->strafe = clamp_axis((strafe ? dpad : 0.0f) + axis(lx));
+        out->turn = strafe ? 0.0f : dpad;
+        out->look = clamp_axis((float)!!(shifted & HLP_DOWN) - (float)!!(shifted & HLP_UP) +
+                               (float)!!(raised & HLP_B) - (float)!!(raised & HLP_A));
         out->yaw = axis(rx);
         out->pitch = axis(ry);
     }

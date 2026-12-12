@@ -1739,20 +1739,28 @@ Background reads never made the simulated game wait, also with 25 ms and more pe
 
 ## Controls
 
-| Button | Alone | With Select |
-| --- | --- | --- |
-| D-pad Up/Down | Walk forward/back | Look up/down |
-| D-pad Left/Right | Turn | Turn |
-| L / R | Strafe left/right | Previous/next weapon |
-| A | Jump | Last weapon |
-| B | Fire | Alternate fire |
-| X | Use | Flashlight |
-| Y | Crouch | Reload |
-| Start | Pause menu | Quicksave |
+The layout follows the Quake port. L1 and R1 are modifiers, and Select adds
+the extra actions Half-Life needs.
 
-A button's action is decided when it goes down: pressing or releasing Select
-later does not change what a held button does. So Up/Down keeps walking or
-looking, and fire can be held while Select + Up aims. A button held when the
+| Button | Alone | With L1 | With R1 | With Select |
+| --- | --- | --- | --- | --- |
+| D-pad Up/Down | Walk forward/back | | | Look up/down |
+| D-pad Left/Right | Turn | Strafe | | Turn |
+| A | Fire | | Look up | Alternate fire |
+| B | Use | | Look down | Last weapon |
+| X | Jump | | Next weapon | Flashlight |
+| Y | Crouch | | Previous weapon | Reload |
+| L / R | | | | Previous/next weapon |
+| Start | Pause menu | | | Quicksave |
+
+Docked controllers also have R2 for fire, L2 for alternate fire, R3 for the
+last weapon and L3 to lock crouch; the left stick walks and strafes and the
+right stick looks.
+
+A face button's action is decided when it goes down: pressing or releasing
+Select or R1 later does not change what a held button does. So Up/Down keeps
+walking or looking, and fire can be held while R1 + B or Select + Up aims.
+L1 is read while held, so pressing it during a turn turns it into a strafe. A button held when the
 menu opens or closes does nothing until it is pressed again; walking goes on.
 Quickload is in the menu only (Load Game, the quicksave entry).
 Crouch + jump while running is the long jump once the module is picked up;

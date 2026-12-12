@@ -33,16 +33,16 @@ int hlp_selftest(void)
 {
     hlp_input_history history = {0};
     hlp_input input;
-    hlp_input_translate(&history, HLP_B, 0, 0, 0, 0, 0, &input);
+    hlp_input_translate(&history, HLP_A, 0, 0, 0, 0, 0, &input);
     CHECK(input.held == HLP_ATTACK && input.pressed == HLP_ATTACK && !input.released);
-    hlp_input_translate(&history, HLP_B, 0, 0, 0, 0, 0, &input);
+    hlp_input_translate(&history, HLP_A, 0, 0, 0, 0, 0, &input);
     CHECK(!input.pressed && !input.released);
-    hlp_input_translate(&history, HLP_B | HLP_SELECT, 0, 0, 0, 0, 0, &input);
+    hlp_input_translate(&history, HLP_A | HLP_SELECT, 0, 0, 0, 0, 0, &input);
     CHECK(input.held == HLP_ATTACK && !input.pressed && !input.released);
-    hlp_input_translate(&history, HLP_B | HLP_UP | HLP_A, 0, 0, 0, 0, 1, &input);
-    CHECK(input.released == HLP_ATTACK && input.held == (HLP_ACCEPT | HLP_MENU_UP));
+    hlp_input_translate(&history, HLP_A | HLP_UP | HLP_B, 0, 0, 0, 0, 1, &input);
+    CHECK(input.released == HLP_ATTACK && input.held == (HLP_BACK | HLP_MENU_UP));
     CHECK(input.forward == 0 && input.strafe == 0 && input.yaw == 0 && input.pitch == 0);
-    hlp_input_translate(&history, HLP_UP | HLP_RIGHT | HLP_L, -32768, -32768, 32767, -32768, 0, &input);
+    hlp_input_translate(&history, HLP_UP | HLP_RIGHT, -32768, -32768, 32767, -32768, 0, &input);
     CHECK(input.forward == 1 && input.strafe == -1 && input.yaw == 1 && input.pitch == -1 && input.turn == 1);
     hlp_input_translate(&history, 0, 5999, -6000, 0, 0, 0, &input);
     CHECK(input.forward == 0 && input.strafe == 0 && input.held == 0);
