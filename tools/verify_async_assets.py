@@ -136,7 +136,7 @@ def main():
     report['limitations']+=['Unexpected required reads and save writes still block.',
         'Decode, model parsing and texture upload retain existing demand consumers.',
         'Delayed completion is a functional instruction-count stress test, not an SD latency or FPS benchmark.']
-    for p in (checks.ROOT/'src/fs').rglob('*'):
+    for p in (checks.ROOT/'src/halflife/fs').rglob('*'):
         if p.is_file():report['source_sha256'][str(p.relative_to(checks.ROOT))]=checks.sha(p)
     for folder in ('final-baseline-io','final-candidate-io','delayed-baseline','delayed-candidate','disabled-control','final-demo','final-startup','qsim-observer','qsim-delay'):
         for p in (RUN/folder).rglob('*'):

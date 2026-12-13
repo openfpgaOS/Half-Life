@@ -136,9 +136,9 @@ def verify(work, baseline, output, workloads_name="final"):
             assert sha(Path(compat['input_checkpoint'])/filename)==digest
         compatibility=evidence(compat_path)
     for name in ("tools/measure_cpu_workloads.py", "tools/verify_cpu_optimization.py",
-                 "tools/package_engine.py", "src/halflife/validation.mk", "tests/water_phase_test.c",
-                 "tests/studio_color_test.c", "tests/topology_test.c", "tests/test_entity_search.py", "README.md",
-                 "tests/vfs_test.c","tests/sound_cache_test.c","tests/sound_mix_test.c",
+                 "tools/package_engine.py", "src/halflife/validation.mk", "src/halflife/tests/water_phase_test.c",
+                 "src/halflife/tests/studio_color_test.c", "src/halflife/tests/topology_test.c", "src/halflife/tests/test_entity_search.py", "README.md",
+                 "src/halflife/tests/vfs_test.c","src/halflife/tests/sound_cache_test.c","src/halflife/tests/sound_mix_test.c",
                  "tools/test_sound_mix.py","tools/test_vfs.py","tools/build_qsim.py","tools/qsim_async_file.c",
                  "tools/test_checkpoint_compat.py",
                  "dist/halflife/Cores/thinkelastic.halflife/core.json"):

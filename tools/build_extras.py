@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def build_extras(output):
-    source = ROOT / "vendor/xash3d/3rdparty/extras/xash-extras"
+    source = ROOT / "src/halflife/vendor/xash3d/3rdparty/extras/xash-extras"
     with tempfile.TemporaryDirectory(prefix="hlp-extras-") as temporary:
         stage = Path(temporary)
         for path in sorted(source.rglob("*")):

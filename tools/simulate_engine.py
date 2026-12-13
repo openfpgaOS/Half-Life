@@ -30,7 +30,7 @@ def main():
     if out.exists():
         shutil.rmtree(out)
     out.mkdir()
-    command = [str(args.qsim.resolve()), str(elf), "--app", str(ROOT / "tests/engine.app"),
+    command = [str(args.qsim.resolve()), str(elf), "--app", str(ROOT / "src/halflife/tests/engine.app"),
                "--data-dir", str(data), "--out", str(out), "--args", "-pocket-frames 8 +play pocket/test.wav",
                "--max-insns", "1000000000", "--ppm-every", "1", "--mem", "strict", "--seed-mem", "39", "--quiet"]
     result = subprocess.run(command, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)

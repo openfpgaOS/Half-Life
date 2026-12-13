@@ -42,7 +42,7 @@ def run(args, variant, name, elf):
             nv.mkdir()
         command = ('-pocket-report 20 +host_framerate 0.1 +gl_pocket_profile 0 ' + MODES[variant] + ' ' + args.extra_args +
                    ' ' + cfg.get('command', '+exec pocket-chapter.cfg'))
-        cmd = [str(args.qsim), str(elf), '--app', str(ROOT / 'tests/engine.app'),
+        cmd = [str(args.qsim), str(elf), '--app', str(ROOT / 'src/halflife/tests/engine.app'),
                '--data-dir', str(data), '--nv-dir', str(nv), '--out', str(result), '--args', command,
                '--clock-quantum', str(args.clock_quantum), '--mem', 'strict', '--seed-mem', '197',
                '--gpu-sched', 'lazy', '--frames', str(frames), '--max-insns', '15000000000',
@@ -88,7 +88,7 @@ def main():
     shutil.copyfile(args.elf, elf)
     files = [ROOT / 'tools/build_xash.py', ROOT / 'tools/measure_audio_offload.py',
              ROOT / 'tools/build_qsim.py', ROOT / 'tools/qsim_mixer.c', ROOT / 'tools/qsim_mixer.h']
-    files += sorted((ROOT / 'src/xash').glob('*.[ch]')) + sorted((ROOT / 'src/xash').glob('*.inc'))
+    files += sorted((ROOT / 'src/halflife/xash').glob('*.[ch]')) + sorted((ROOT / 'src/halflife/xash').glob('*.inc'))
     sources = {str(p.relative_to(ROOT)): sha(p) for p in files}
     tasks = [(variant, name) for variant in args.variants for name in args.cases]
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:

@@ -2,7 +2,7 @@
 """Prepare a staged Half-Life core for the openfpgaCore Makefiles.
 
 Source preparation only; the fit is `make build` in the staged core. A missing
-project is staged from vendor/core-pin.json (tools/fragment_core.py); an
+project is staged from src/halflife/vendor/core-pin.json (tools/fragment_core.py); an
 existing one must still match its pin and receipt. --snapshot records the
 generated Quartus project before compilation; --compiled, after `make build`,
 records the project Quartus compiled once it is shown to be the same project.

@@ -90,10 +90,10 @@ def main():
         'tools/build_xash.py', 'tools/build_qsim.py', 'tools/qsim_mixer.c', 'tools/qsim_mixer.h',
         'tools/simulate_game.py', 'tools/measure_audio_offload.py', 'tools/check_audio_frames.py',
         'tools/test_hw_audio_rtl.py', 'tools/verify_hw_audio.py', 'tools/package_engine.py',
-        'tests/hw_audio_test.c', 'tests/qsim_mixer_test.c', 'tests/xash_audio_test.c',
-        'tests/xash_performance_test.c', 'src/halflife/validation.mk',
+        'src/halflife/tests/hw_audio_test.c', 'src/halflife/tests/qsim_mixer_test.c', 'src/halflife/tests/xash_audio_test.c',
+        'src/halflife/tests/xash_performance_test.c', 'src/halflife/validation.mk',
         'dist/halflife/Cores/thinkelastic.halflife/core.json', 'README.md')]
-    sources += [p for p in (ROOT / 'src/xash').iterdir() if p.is_file()]
+    sources += [p for p in (ROOT / 'src/halflife/xash').iterdir() if p.is_file()]
     report = dict(passed=True, version='0.4.13-dev', kind='hardware-audio-effects', elf_sha256=elf_hash,
         source_sha256={str(p.relative_to(ROOT)): sha(p) for p in sources}, input_sha256=inputs,
         sdk_makefiles_unchanged=sdk, default_mode='hardware-dry', default_effect_voices=8,

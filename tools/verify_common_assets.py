@@ -79,7 +79,7 @@ def main():
                               common_data_buffer_added_bytes=0,archive_pages_during_common_lookahead=2,
                               archive_pages_otherwise=3,archive_cache_bytes=98304,
                               copy_bytes_per_frame=16384,simultaneous_dma=1))
-    for p in (ROOT/'src/fs').rglob('*'):
+    for p in (ROOT/'src/halflife/fs').rglob('*'):
         if p.is_file():report['source_sha256'][str(p.relative_to(ROOT))]=checks.sha(p)
     for folder in ('final-candidate-io','delayed-candidate','disabled-control','final-startup','final-demo'):
         for p in (RUN/folder).rglob('*'):

@@ -31,7 +31,7 @@ def published_pins(published):
 
 def runtime_pins(root=ROOT):
     """Use the matched runtime recorded after the upstream `make sdk` publish."""
-    receipt = Path(root) / "vendor/sdk-publish.json"
+    receipt = Path(root) / "src/halflife/vendor/sdk-publish.json"
     if not receipt.exists():
         return dict(BASE_PINS)
     return published_pins(json.loads(receipt.read_text()))
@@ -41,12 +41,12 @@ PINS = runtime_pins()
 
 
 def kernel_pins(root=ROOT):
-    """SDK kernel files the pinned FPGA core pairs with (vendor/core-pin.json).
+    """SDK kernel files the pinned FPGA core pairs with (src/halflife/vendor/core-pin.json).
 
     These are inputs of the next core build, not the port's deployed runtime:
     runtime/pocket keeps the kernel matched to the FPGA image it ships with
     until a build from the pin replaces both together."""
-    pin = Path(root) / "vendor/core-pin.json"
+    pin = Path(root) / "src/halflife/vendor/core-pin.json"
     return dict(json.loads(pin.read_text())["kernel"]["files"]) if pin.exists() else {}
 
 
@@ -82,7 +82,7 @@ def verify_sdk_kernel(source):
     for name, expected in KERNEL_PINS.items():
         path = Path(source) / "runtime/pocket" / name
         if digest(path) != expected:
-            raise ValueError("SDK kernel differs from vendor/core-pin.json: " + name)
+            raise ValueError("SDK kernel differs from src/halflife/vendor/core-pin.json: " + name)
         if hashlib.md5(path.read_bytes()).hexdigest() != manifest.get("pocket/" + name):
             raise ValueError("SDK publish manifest mismatch: " + name)
 
@@ -127,8 +127,8 @@ def main():
     receipt = {"reference": str(source), "commit": commit, "dirty": dirty,
                "files": hashes, "runtime": runtime_pins(), "kernel": KERNEL_PINS,
                "qualification": "SDK provenance; Half-Life hardware performance requires device testing"}
-    (ROOT / "vendor/reference.json").write_text(json.dumps(receipt, indent=2) + "\n")
-    # vendor/sdk-publish.json records the port's own FPGA publish; keep it.
+    (ROOT / "src/halflife/vendor/reference.json").write_text(json.dumps(receipt, indent=2) + "\n")
+    # src/halflife/vendor/sdk-publish.json records the port's own FPGA publish; keep it.
     (ROOT / "src/halflife/.sdk-imported").write_text(commit + "\n")
     print(f"Copied {len(hashes)} SDK/runtime files from {source}")
 

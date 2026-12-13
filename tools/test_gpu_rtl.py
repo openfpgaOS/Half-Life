@@ -52,7 +52,7 @@ def main():
     inputs = [test_fpga / "test" / n for n in ("tb_gpu.v", "altsyncram_stub.v", "tb_gpu_acceptance_main.cpp", "doom_capture_replay.h")]
     if args.fragment_project:
         inputs += core_profile.gpu_sources(project)
-        inputs += [ROOT/"tests/gpu_fast_texture.vh", *profile_files]
+        inputs += [ROOT/"src/halflife/tests/gpu_fast_texture.vh", *profile_files]
     else:
         inputs += [fpga / "common/os30" / n for n in ("gpu_core.v", "gpu_tex_cache.v")]
         inputs += [fpga / "common" / n for n in ("gpu_geometry_worker.v", "gpu_edge_walker.v")]
@@ -75,11 +75,11 @@ def main():
     gc_flags = ["-D" + d for d in model.get("compile_defines", model["gc_defines"])]
     inputs += [qsim / n for n in ("gpu.c", "gpu.h", "lint.c", "lint.h")]
     test = "gpu_triangles_rtl.cpp" if args.triangles else "gpu_lanes_rtl.cpp"
-    inputs.append(ROOT / "tests" / test)
+    inputs.append(ROOT / "src/halflife/tests" / test)
     if args.triangles:
-        inputs += [ROOT / "tools/qsim_os30.c", ROOT / "src/renderer/gpu/pocket_triangle.h",
-                   ROOT / "src/renderer/gpu/pocket_fragment.h", ROOT / "src/renderer/gpu/pocket_fog.h"]
-    if fetch: inputs.append(ROOT/'tests/gpu_geometry_fetch.vh')
+        inputs += [ROOT / "tools/qsim_os30.c", ROOT / "src/halflife/renderer/gpu/pocket_triangle.h",
+                   ROOT / "src/halflife/renderer/gpu/pocket_fragment.h", ROOT / "src/halflife/renderer/gpu/pocket_fog.h"]
+    if fetch: inputs.append(ROOT/'src/halflife/tests/gpu_geometry_fetch.vh')
     pins = {}
     for path in inputs:
         pins[str(path)] = hashlib.sha256(path.read_bytes()).hexdigest()

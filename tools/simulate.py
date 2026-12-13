@@ -44,7 +44,7 @@ def main():
     build_pak(source, archive)
     out = ROOT / "build/simulation"
     out.mkdir(parents=True, exist_ok=True)
-    command = [str(simulator), str(elf), "--out", str(out), "--app", str(ROOT / "tests/platform.app"),
+    command = [str(simulator), str(elf), "--out", str(out), "--app", str(ROOT / "src/halflife/tests/platform.app"),
                "--args", "--frames 8 --file-test", "--file", f"hlprobe.pak={archive}",
                "--max-insns", "50000000", "--ppm-every", "1", "--mem", "strict",
                "--seed-mem", "39", "--echo", "--quiet"]

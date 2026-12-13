@@ -59,9 +59,9 @@ def main():
     pins = {}
     if kernel:
         # One pinned source: the receipt must come from the current pin.
-        pin = ROOT / 'vendor/core-pin.json'
+        pin = ROOT / 'src/halflife/vendor/core-pin.json'
         assert sources['pin_sha256'] == sha(pin), 'core pin changed since staging'
-        pins['vendor/core-pin.json'] = sha(pin)
+        pins['src/halflife/vendor/core-pin.json'] = sha(pin)
         patch = json.loads(pin.read_text()).get('patch')
         if patch:
             assert sha(ROOT / patch['path']) == patch['sha256'] == sources['core_patch_sha256']

@@ -103,13 +103,13 @@ class Runner:
             args = (f"+gl_pocket_gpu {int(self.gpu_mode != 0)} +gl_pocket_profile 0 " if self.renderer == "gpu" else
                     f"+sw_pocket_gpu {self.gpu_mode} ") + args
         require(len(shlex.split(args)) < 32, f"{name}: command line exceeds qsim's 32-argument limit; use a cfg")
-        command = [str(self.qsim), str(self.elf), "--app", str(ROOT / "tests/engine.app"),
+        command = [str(self.qsim), str(self.elf), "--app", str(ROOT / "src/halflife/tests/engine.app"),
                    "--data-dir", str(data.resolve() if data else self.data), "--out", str(out), "--args",
                    args,
                    "--clock-quantum", str(quantum), "--max-insns", str(cap), "--mem", "strict",
                    "--seed-mem", "197", "--gpu-sched", "lazy", "--quiet"]
         if controls:
-            command += ["--input-script", str(ROOT / "tests/gameplay" / (controls + ".input"))]
+            command += ["--input-script", str(ROOT / "src/halflife/tests/gameplay" / (controls + ".input"))]
         if nv:
             nv.mkdir(parents=True, exist_ok=True)
             command += ["--nv-dir", str(nv)]
@@ -165,7 +165,7 @@ class Runner:
                   "summary_sha256": digest(out / "summary.json"), "console_sha256": digest(out / "console.log"),
                   "pictures": {p.name: digest(p) for p in pictures}}
         if controls:
-            record["input_sha256"] = digest(ROOT / "tests/gameplay" / (controls + ".input"))
+            record["input_sha256"] = digest(ROOT / "src/halflife/tests/gameplay" / (controls + ".input"))
         if data:
             record["scripted_extras_sha256"] = digest(data / "extras.pak")
         self.results.append(record)
@@ -313,7 +313,7 @@ def main():
             require(states[-1]["map"] == "c2a5e", "dense-map quicksave restored the wrong level")
             receipt["checks"].append("c2a5e quicksave and CPU restart fit within the real heap boundary")
 
-            script = ROOT / "tests/gameplay/chapter.cfg"
+            script = ROOT / "src/halflife/tests/gameplay/chapter.cfg"
             chapter_data = scripted_data(runner.data, runner.out / "chapter-data", script)
             chapter_nv = runner.out / "chapter-nv"
             states, _ = runner.run("chapter", "-pocket-report 8 -pocket-frames 700 +exec pocket-chapter.cfg",

@@ -19,7 +19,7 @@ def main():
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     elf = ROOT / "build/halflife.elf"
-    command = [str(args.qsim.resolve()), str(elf), "--app", str(ROOT / "tests/engine.app"),
+    command = [str(args.qsim.resolve()), str(elf), "--app", str(ROOT / "src/halflife/tests/engine.app"),
                "--data-dir", str(args.data_dir.resolve()), "--out", str(args.out.resolve()),
                "--args", "-pocket-active-frames 40 -pocket-report 20 +sw_pocket_gpu 2 +map c1a0", "--profile",
                "--clock-quantum", "5000", "--mem", "strict", "--seed-mem", "197", "--gpu-sched", "lazy",

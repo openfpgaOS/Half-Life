@@ -46,7 +46,7 @@ quit
     runs=[]
     for mode in (0,1):
         folder=out/str(mode);folder.mkdir();nv=folder/'nv';nv.mkdir()
-        command=[str(args.qsim.resolve()),str(elf),'--app',str(ROOT/'tests/engine.app'),
+        command=[str(args.qsim.resolve()),str(elf),'--app',str(ROOT/'src/halflife/tests/engine.app'),
             '--data-dir',str(data),'--nv-dir',str(nv),'--out',str(folder),
             '--args',f'-pocket-report 20 +host_framerate 0.1 +gl_pocket_profile 0 +s_pocket_speech {mode} +exec pocket-chapter.cfg',
             '--clock-quantum','50000','--mem','strict','--seed-mem','197','--gpu-sched','lazy',

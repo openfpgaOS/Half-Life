@@ -126,7 +126,7 @@ def main():
     parser.add_argument("--timing-target-mhz",type=float,default=90)
     args=parser.parse_args();project=args.out.resolve()
     if not args.qualify_only:
-        # The pinned core and profile come from vendor/core-pin.json; the
+        # The pinned core and profile come from src/halflife/vendor/core-pin.json; the
         # Makefile stages, fits and qualifies. Firmware is never rebuilt.
         command=["make", "-C", str(ROOT/"src/halflife/fpga"), "experimental" if args.experimental else "all",
                  f"CORE_BUILD={project}", f"TIMING_TARGET_MHZ={args.timing_target_mhz}",

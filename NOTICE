@@ -1,19 +1,19 @@
 Half-Life Pocket development port, 2026.
 Platform code and build tools use Apache-2.0 unless a file's SPDX notice says
-otherwise. Xash adapters in src/xash, the filesystem in src/fs and its C tests
+otherwise. Xash adapters in src/halflife/xash, the filesystem in src/halflife/fs and its C tests
 use GPL-3.0-or-later.
 See LICENSES/SDK-Apache-2.0.txt for the license text.
 
 openfpgaOS SDK and reference runtime:
 Copyright (c) 2026 ThinkElastic <Think@Elastic.com>.
 Copied from the local openfpgaSDK source and published OS30 runtime, with original file notices
-preserved. The exact import is recorded in vendor/reference.json.
+preserved. The exact import is recorded in src/halflife/vendor/reference.json.
 
 musl C library 1.2.5: see LICENSES/musl-COPYRIGHT.txt.
 GCC runtime: see LICENSES/GPL-3.0.txt and GCC-RUNTIME-EXCEPTION.txt.
 
 dlmalloc 2.8.6: Copyright 2023 Doug Lea, MIT-0 (license at the top of
-vendor/dlmalloc/dlmalloc.c). Imported unchanged from the reference OS's
+src/halflife/vendor/dlmalloc/dlmalloc.c). Imported unchanged from the reference OS's
 src/firmware/os/kernel/dlmalloc.c, SHA-256
 be7be56b40b4b31417e74e77687f9b96127ea6cae534cf236aee40a4c739508d.
 The engine arena adapter uses MIT-0. The arena is single-threaded.
@@ -42,8 +42,8 @@ Apache-2.0 notices are preserved in src/halflife/tools/qsim and every build/qsim
 src/halflife/tools/qsim/REUSE.toml records the copyright of the two files without a header.
 Each build records its variant patch and input hashes in source-receipt.json.
 
-The experimental native renderer in src/renderer/gpu adapts the local Quake II
+The experimental native renderer in src/halflife/renderer/gpu adapts the local Quake II
 Pocket port's mini-GL and GPU submission code. Exact original paths and hashes
-are recorded in src/renderer/gpu/reference.json; original notices are retained.
+are recorded in src/halflife/renderer/gpu/reference.json; original notices are retained.
 The combined Xash renderer and new integration use GPL-3.0-or-later. See also
 LICENSES/Quake2Port-NOTICE.txt and LICENSES/Quake2-LICENSE.txt.

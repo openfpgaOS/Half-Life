@@ -18,9 +18,9 @@ src/sdk/platforms/mister/.mkimage
 
 # Half-Life
 /.obj.*/
-/vendor/sdk/
-/vendor/xash3d/
-/vendor/hlsdk/
+/src/halflife/vendor/sdk/
+/src/halflife/vendor/xash3d/
+/src/halflife/vendor/hlsdk/
 /assets/
 __pycache__/
 *.pyc

@@ -57,13 +57,13 @@ def main():
         chapter_profiles[str(mode)]=sha(path)
     assert (ROOT/'Makefile').read_bytes()==(ROOT.parent/'openfpgaSDK/Makefile').read_bytes()
     assert (ROOT/'src/sdk/sdk.mk').read_bytes()==(ROOT.parent/'openfpgaSDK/src/sdk/sdk.mk').read_bytes()
-    sources=['src/fs/vfs.c','src/fs/archive_prefetch.inc','src/fs/store.inc','src/fs/crc_combine.h',
-             'src/renderer/gpu/of_gl1.c','src/renderer/gpu/pocket_gl_world.inc',
-             'src/renderer/gpu/pocket_gl_performance.inc','src/renderer/gpu/pocket_frame_histogram.h',
-             'src/renderer/gpu/pocket_studio_skin.inc','src/xash/performance.c','src/xash/video.c',
-             'src/xash/hw_audio.c','src/xash/pocket_hw_audio.inc','tools/build_xash.py','tools/specialize_hull.py',
-             'tools/measure_voice_tradeoff.py','tools/verify_review_optimizations.py','tests/test_crc_combine.py',
-             'tests/test_frame_histogram.py','tests/test_trace_bounds.py','tests/vfs_test.c']
+    sources=['src/halflife/fs/vfs.c','src/halflife/fs/archive_prefetch.inc','src/halflife/fs/store.inc','src/halflife/fs/crc_combine.h',
+             'src/halflife/renderer/gpu/of_gl1.c','src/halflife/renderer/gpu/pocket_gl_world.inc',
+             'src/halflife/renderer/gpu/pocket_gl_performance.inc','src/halflife/renderer/gpu/pocket_frame_histogram.h',
+             'src/halflife/renderer/gpu/pocket_studio_skin.inc','src/halflife/xash/performance.c','src/halflife/xash/video.c',
+             'src/halflife/xash/hw_audio.c','src/halflife/xash/pocket_hw_audio.inc','tools/build_xash.py','tools/specialize_hull.py',
+             'tools/measure_voice_tradeoff.py','tools/verify_review_optimizations.py','src/halflife/tests/test_crc_combine.py',
+             'src/halflife/tests/test_frame_histogram.py','src/halflife/tests/test_trace_bounds.py','src/halflife/tests/vfs_test.c']
     proof=dict(passed=True,version='0.4.28-dev',elf_sha256=elf,baseline_elf_sha256=baseline,
         comparisons=comparisons,save_regression_sha256=sha(save_path),save_commits=sum(x['commits'] for x in save['runs']),
         save_compat_sha256=sha(compat_path),demo_sha256=sha(demo_path),startup_sha256=sha(startup_path),

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fetch the pinned upstream sources (vendor/upstream-revisions.json).
+"""Fetch the pinned upstream sources (src/halflife/vendor/upstream-revisions.json).
 
 The overlays (tools/build_xash.py, tools/build_hlsdk.py, ...) patch exact
 upstream text, so the port builds only against the recorded commits:
@@ -7,7 +7,7 @@ upstream text, so the port builds only against the recorded commits:
     commits that commit records (shallow);
   * an existing checkout is verified, never modified: a different commit,
     different submodules or local changes are reported and fail the fetch.
-The pins are updated deliberately, by editing vendor/upstream-revisions.json
+The pins are updated deliberately, by editing src/halflife/vendor/upstream-revisions.json
 after the overlays have been ported to the new upstream.
 """
 import json
@@ -15,7 +15,7 @@ from pathlib import Path
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
-PINS = ROOT / "vendor/upstream-revisions.json"
+PINS = ROOT / "src/halflife/vendor/upstream-revisions.json"
 
 
 def git(dest, *args, log):
@@ -35,7 +35,7 @@ def submodule_lines(dest):
 
 def main():
     pins = json.loads(PINS.read_text())
-    vendor = ROOT / "vendor"
+    vendor = ROOT / "src/halflife/vendor"
     logs = ROOT / "build/logs"
     logs.mkdir(parents=True, exist_ok=True)
     failed = False
@@ -72,9 +72,9 @@ def main():
             print(f"{name}: checkout has local changes")
             failed = True
     if failed:
-        print("Source retrieval is incomplete or differs from vendor/upstream-revisions.json; logs in build/logs/.")
+        print("Source retrieval is incomplete or differs from src/halflife/vendor/upstream-revisions.json; logs in build/logs/.")
     else:
-        print("Upstream sources match vendor/upstream-revisions.json.")
+        print("Upstream sources match src/halflife/vendor/upstream-revisions.json.")
     return int(failed)
 
 

@@ -13,7 +13,7 @@ def kernels(path, prefix):
 
 
 def main():
-    original = ROOT / "vendor/xash3d/engine/client/sound/s_mix.c"
+    original = ROOT / "src/halflife/vendor/xash3d/engine/client/sound/s_mix.c"
     modified = ROOT / "build/xash/overlay/engine/client/sound/s_mix.c"
     out = ROOT / "build/mixer-test.c"
     stub = """#include <stdint.h>

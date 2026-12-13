@@ -1012,7 +1012,7 @@ static void R_StudioDrawModelInternalImpl( cl_entity_t *e, int flags )
              "\t  extern convar_t r_pocket_nearlight, r_pocket_debris;\n"
              "\t  gEngfuncs.Cvar_RegisterVariable( &r_pocket_nearlight );\n"
              "\t  gEngfuncs.Cvar_RegisterVariable( &r_pocket_debris ); }"),
-            # Pocket detail trade-offs (src/renderer/gpu/pocket_detail.c).
+            # Pocket detail trade-offs (src/halflife/renderer/gpu/pocket_detail.c).
             ("\tgEngfuncs.Cvar_RegisterVariable( &r_dlight_virtual_radius );",
              "\tgEngfuncs.Cvar_RegisterVariable( &r_dlight_virtual_radius );\n"
              "\t{ extern void HLP_DetailInit( void ); HLP_DetailInit(); }")])
@@ -2289,7 +2289,7 @@ Mod_BoxLeafnums
 			hlp_server_ticks++;
 			sv.frametime = fps;
 """)])
-    # The counts of older saves in gameinfo.txt (src/fs/vfs.c) were raised to
+    # The counts of older saves in gameinfo.txt (src/halflife/fs/vfs.c) were raised to
     # two each: three automatic saves and a manual one filled the save memory.
     overlay.patch("filesystem/gameinfo.c", [
         ("GameInfo->quicksave_aged_count = bound( 2, Q_atoi( token ), 99 );", "GameInfo->quicksave_aged_count = bound( 0, Q_atoi( token ), 99 );"),
@@ -2895,7 +2895,7 @@ void CMenuMain::Draw()
         overlay.amend("engine/server/sv_frame.c", [("\tnewent = NULL;\n\toldent = NULL;\n\tnewindex = 0;",
             '    {static int hlp_max;if(to->num_entities>hlp_max){hlp_max=to->num_entities;Con_Printf("HLP_ENTS %d\\n",hlp_max);}}\n\tnewent = NULL;\n\toldent = NULL;\n\tnewindex = 0;')])
     # Autosaves: compression and the checkpoint follow over the next frames
-    # (src/xash/storage.c), the archive of game data is not searched for saves,
+    # (src/halflife/xash/storage.c), the archive of game data is not searched for saves,
     # and the list of entities near a level change asks for one PVS once.
     overlay.amend("engine/server/sv_save.c", [
         ('#include "server.h"', '#include "server.h"\nextern void HLP_SaveBegin(int);\nextern void HLP_SaveEnd(void);'),
@@ -2972,12 +2972,12 @@ def source_lists(source, renderer="soft"):
                ("blocksort", "huffman", "crctable", "randtable", "compress", "decompress", "bzlib")]
     mpg = (source / "3rdparty/mpg123/wscript").read_text()
     engine += [source / "3rdparty/mpg123" / name for name in re.findall(r"'([^']+\.c)'", mpg)]
-    engine += sorted((ROOT / "src/xash").glob("*.c"))
+    engine += sorted((ROOT / "src/halflife/xash").glob("*.c"))
     return {"engine": engine,
             "filesystem": glob("filesystem/*.c", "filesystem/*.cpp") + public + [source / "3rdparty/miniz/miniz.c"],
             "renderer": ((glob("ref/gl/*.c", "ref/gl/gl2_shim/*.c", "ref/common/*.c") +
-                          sorted((ROOT / "src/renderer/gpu").glob("*.c"))) if renderer == "gpu" else
-                         (glob("ref/soft/*.c", "ref/common/*.c") + sorted((ROOT / "src/renderer").glob("*.c")))) + public,
+                          sorted((ROOT / "src/halflife/renderer/gpu").glob("*.c"))) if renderer == "gpu" else
+                         (glob("ref/soft/*.c", "ref/common/*.c") + sorted((ROOT / "src/halflife/renderer").glob("*.c")))) + public,
             "menu": glob("3rdparty/mainui/*.cpp", "3rdparty/mainui/miniutl/*.cpp", "3rdparty/mainui/font/*.cpp",
                          "3rdparty/mainui/controls/*.cpp", "3rdparty/mainui/menus/*.cpp",
                          "3rdparty/mainui/menus/dynamic/*.cpp", "3rdparty/mainui/model/*.cpp")}
@@ -2996,7 +2996,7 @@ def build(source, output, cross, jobs, renderer="soft"):
              "-D__OPENFPGAOS__=1", "-include", str(output / "include/pocket_config.h")]
     includes = [output / "overlay/public", output / "overlay/3rdparty/library_suffix/include", output / "overlay/engine",
                 output / "overlay/engine/client", output / "include",
-                ROOT / "src/game", ROOT / "src/xash", ROOT / "src/platform", sdk / "include"]
+                ROOT / "src/halflife/game", ROOT / "src/halflife/xash", ROOT / "src/halflife/platform", sdk / "include"]
     includes += [source / p for p in ("public", "common", "engine", "engine/common", "engine/common/imagelib",
                  "engine/common/soundlib", "engine/client", "engine/client/vgui", "engine/server", "engine/platform",
                  "pm_shared", "filesystem", "ref/common", "ref/soft", "3rdparty/library_suffix/include",
@@ -3008,17 +3008,19 @@ def build(source, output, cross, jobs, renderer="soft"):
     for module, units in modules.items():
         group = []
         module_options[module] = []
-        for original in sorted(set(units)):
+        # Port sources link ahead of the upstream checkout, as they did when it
+        # lived in vendor/ at the repository root; the order is part of the layout.
+        for original in sorted(set(units), key=lambda p: (source in p.parents, p)):
             unit = overlay.path(original) if source in original.parents else original
             obj = sdk_modules.object_path(output, module, unit)
             group.append(obj)
             opts = list(flags)
             if module == "engine": opts += ["-DENGINE_DLL=1"]
             if module == "renderer":
-                opts = ["-I" + str(ROOT / "src/platform"), "-I" + str(ROOT / "src/renderer"), "-I" + str(source / "ref/common"), "-I" + str(source / "ref/soft"), *opts,
+                opts = ["-I" + str(ROOT / "src/halflife/platform"), "-I" + str(ROOT / "src/halflife/renderer"), "-I" + str(source / "ref/common"), "-I" + str(source / "ref/soft"), *opts,
                         "-DREF_DLL=1", "-O3", "-fno-math-errno", "-flto"]
                 if renderer == "gpu":
-                    opts = ["-I" + str(ROOT / "src/renderer/gpu"), "-I" + str(output / "overlay/ref/gl"), "-I" + str(source / "ref/gl"), *opts]
+                    opts = ["-I" + str(ROOT / "src/halflife/renderer/gpu"), "-I" + str(output / "overlay/ref/gl"), "-I" + str(source / "ref/gl"), *opts]
             if module == "menu":
                 menu = source / "3rdparty/mainui"
                 opts = [*("-I" + str(menu / d) for d in (".", "miniutl", "font", "controls", "menus", "model",
@@ -3074,7 +3076,7 @@ def build(source, output, cross, jobs, renderer="soft"):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--source", type=Path, default=ROOT / "vendor/xash3d")
+    parser.add_argument("--source", type=Path, default=ROOT / "src/halflife/vendor/xash3d")
     parser.add_argument("--output", type=Path, default=ROOT / "build/xash")
     parser.add_argument("--cross", default="riscv64-elf-")
     parser.add_argument("--renderer", choices=("soft", "gpu"), default="soft")

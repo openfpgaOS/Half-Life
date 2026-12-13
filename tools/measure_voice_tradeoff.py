@@ -26,8 +26,8 @@ def main():
     args.out.mkdir(parents=True,exist_ok=False)
     elf=args.out/'halflife.elf';shutil.copy2(args.elf,elf)
     scenes={
-        'reception': ('tests/gameplay/reception.cfg',120,40,None),
-        'combat': (None,280,60,'tests/gameplay/combat.input'),
+        'reception': ('src/halflife/tests/gameplay/reception.cfg',120,40,None),
+        'combat': (None,280,60,'src/halflife/tests/gameplay/combat.input'),
     }
     def run(item):
         name,voices=item;script,frames,prefix,control=scenes[name]
@@ -41,7 +41,7 @@ def main():
             command+='+sv_cheats 1 +map c1a0 +wait 40 +impulse 101 +wait 10 +weapon_9mmhandgun'
         for label,n in [('full',frames),('prefix',prefix)]:
             nv=folder/(label+'-nv');nv.mkdir()
-            cmd=[str(args.qsim),str(elf),'--app',str(ROOT/'tests/engine.app'),
+            cmd=[str(args.qsim),str(elf),'--app',str(ROOT/'src/halflife/tests/engine.app'),
                  '--data-dir',str(data),'--nv-dir',str(nv),'--out',str(folder/label),
                  '--args',command,'--clock-quantum','20000','--mem','strict','--seed-mem','197',
                  '--gpu-sched','lazy','--frames',str(n),'--max-insns','15000000000',

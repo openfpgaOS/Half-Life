@@ -16,7 +16,7 @@ def sha(path):
 def run(args, elf, label, level, options):
     out = args.out / level / label
     out.mkdir(parents=True, exist_ok=True)
-    command = [str(args.qsim.resolve()), str(elf.resolve()), "--app", str(ROOT / "tests/engine.app"),
+    command = [str(args.qsim.resolve()), str(elf.resolve()), "--app", str(ROOT / "src/halflife/tests/engine.app"),
                "--data-dir", str(args.data_dir.resolve()), "--out", str(out.resolve()),
                "--args", f"-pocket-active-frames 40 -pocket-frames 200 -pocket-report 20 +host_framerate 0.025 {options} +map {level}",
                "--profile", "--clock-quantum", "5000", "--mem", "strict", "--seed-mem", "197",

@@ -268,7 +268,7 @@ def specialize_hull(original):
     # The 16-bit walk, written out: the hull's fields and the node's children
     # in registers, one unsigned range check, NaN tests as comparisons. The
     # plane math, comparisons, recursion order and every store are the
-    # original's (tests/test_trace_bounds.py compares both on random trees).
+    # original's (src/halflife/tests/test_trace_bounds.py compares both on random trees).
     import hashlib
     if hashlib.sha256(original.rstrip().encode()).hexdigest() != ORIGINAL_SHA256:
         raise ValueError('Review changed PM_RecursiveHullCheck for the 16-bit walk')

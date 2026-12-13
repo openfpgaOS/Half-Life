@@ -25,7 +25,7 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     receipt = out / "verification.json"
     receipt.unlink(missing_ok=True)
-    command = [str(simulator), str(elf), "--out", str(out), "--app", str(ROOT / "tests/hlsdk.app"),
+    command = [str(simulator), str(elf), "--out", str(out), "--app", str(ROOT / "src/halflife/tests/hlsdk.app"),
                "--max-insns", "100000000", "--mem", "strict", "--seed-mem", "39", "--echo", "--quiet"]
     result = subprocess.run(command, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
     (out / "runner.log").write_text(result.stdout)

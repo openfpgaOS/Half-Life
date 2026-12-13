@@ -14,7 +14,7 @@ def main():
     parser.add_argument('--elf',type=Path,default=ROOT/'build/halflife-gpu.elf')
     parser.add_argument('--qsim',type=Path,default=ROOT/'build/optimization-next-20261019/qsim-indexed/qsim')
     args=parser.parse_args();out=args.out.resolve();out.mkdir(parents=True,exist_ok=False)
-    script=ROOT/'tests/gameplay/chapter.cfg'
+    script=ROOT/'src/halflife/tests/gameplay/chapter.cfg'
     data=scripted_data(ROOT/'build/game-data',out/'data',script)
     expected={'c2a2','c2a2a','c2a2b1','c2a2b2','c2a2c','c2a2d','c2a2e','c2a2f','c2a2g','c2a2h'}
     def run(enabled):

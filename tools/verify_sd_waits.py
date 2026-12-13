@@ -98,7 +98,7 @@ def main():
                   demo_roundtrip=extras['final-demo'],
                   bounds=dict(deferred_sound_starts=16,deferred_word_boundaries=16,fallback_after_frame_retries=60,
                               copy_bytes_per_frame=16384,raw_asset_bytes=262144,simultaneous_dma=1))
-    for p in (ROOT/'src/fs').rglob('*'):
+    for p in (ROOT/'src/halflife/fs').rglob('*'):
         if p.is_file():report['source_sha256'][str(p.relative_to(ROOT))]=checks.sha(p)
     for name in ('delayed','long','disabled-before','disabled-after','final-startup','final-demo'):
         for p in (RUN/name).rglob('*'):

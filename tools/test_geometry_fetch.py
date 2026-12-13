@@ -51,7 +51,7 @@ def main():
     for name,values in (('source',source),('expected',expected),('memory',memory)):
         (out/(name+'.hex')).write_text(''.join(f'{v:08x}\n' for v in values))
     (out/'sizes.vh').write_text(f'localparam SOURCE={len(source)},EXPECTED={len(expected)};\n')
-    tb=ROOT/'tests/geometry_fetch_tb.sv'
+    tb=ROOT/'src/halflife/tests/geometry_fetch_tb.sv'
     command=['verilator','--binary','--timing','--assert','-Wno-fatal','--top-module','tb',
              '-I'+str(out),'--Mdir',str(out/'obj'),str(tb),str(rtl)]
     with (out/'build.log').open('w') as log:subprocess.run(command,stdout=log,stderr=subprocess.STDOUT,check=True)

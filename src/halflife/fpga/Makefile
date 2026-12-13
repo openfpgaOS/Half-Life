@@ -1,5 +1,5 @@
 # Half-Life FPGA core: the pinned openfpgaCore tree, built by its own Makefiles.
-# vendor/core-pin.json pins the core commit, the Half-Life profile patch, the
+# src/halflife/vendor/core-pin.json pins the core commit, the Half-Life profile patch, the
 # generated CPU netlist and boot ROM, and the SDK kernel they pair with.
 # The profile is `make build VARIANT=os30 OS30_HALFLIFE=1` in that tree: os30
 # plus the define-guarded Half-Life GPU extensions, firmware.mif kept as is.
@@ -9,7 +9,7 @@ PYTHON ?= python3
 CORE_BUILD ?= $(ROOT)/build/halflife-core
 CORE_BUILD := $(abspath $(CORE_BUILD))
 CORE_TARGET := $(CORE_BUILD)/src/fpga/targets/pocket
-PIN := $(ROOT)/vendor/core-pin.json
+PIN := $(ROOT)/src/halflife/vendor/core-pin.json
 pin = $(shell $(PYTHON) -c "import json;p=json.load(open('$(PIN)'));print($(1))")
 JOB := $(call pin,p['profile']['job'])
 FIT_SEED ?= $(call pin,p['profile']['seed'])
@@ -67,7 +67,7 @@ experimental: build
 	$(PYTHON) "$(ROOT)/tools/build_fragment_core.py" --out "$(CORE_BUILD)" --qualify-only --experimental --timing-target-mhz $(TIMING_TARGET_MHZ)
 
 # Publish a timing-qualified build into runtime/pocket: FPGA image, SOF and the
-# pinned SDK kernel/loader together, recorded in vendor/sdk-publish.json.
+# pinned SDK kernel/loader together, recorded in src/halflife/vendor/sdk-publish.json.
 publish: stage
 	$(PYTHON) "$(ROOT)/tools/build_fragment_core.py" --out "$(CORE_BUILD)" --qualify-only
 	$(PYTHON) "$(ROOT)/tools/record_sdk_publish.py" --core "$(CORE_BUILD)"

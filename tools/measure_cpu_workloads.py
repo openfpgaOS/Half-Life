@@ -15,18 +15,18 @@ CASES={
  'intro':dict(command='+map c0a0',frames=300,prefix=40),
  'tram_e':dict(command='+map c0a0e',frames=180,prefix=40),
  'combat':dict(command='+sv_cheats 1 +map c1a0 +wait 40 +impulse 101 +wait 10 +weapon_9mmhandgun',
-               controls='tests/gameplay/combat.input',frames=280,prefix=60),
+               controls='src/halflife/tests/gameplay/combat.input',frames=280,prefix=60),
  'industrial':dict(command='+map c2a5e',frames=120,prefix=40),
  'xen':dict(command='+map c4a3',frames=120,prefix=40),
  'grilles':dict(script='build/perf-lobby/grilles2.cfg',frames=140,prefix=60),
- 'reception':dict(script='tests/gameplay/reception.cfg',frames=120,prefix=40),
- 'reception_turn':dict(script='tests/gameplay/reception_turn.cfg',frames=220,prefix=40),
- 'grunts':dict(script='tests/gameplay/grunts.cfg',frames=300,prefix=80),
+ 'reception':dict(script='src/halflife/tests/gameplay/reception.cfg',frames=120,prefix=40),
+ 'reception_turn':dict(script='src/halflife/tests/gameplay/reception_turn.cfg',frames=220,prefix=40),
+ 'grunts':dict(script='src/halflife/tests/gameplay/grunts.cfg',frames=300,prefix=80),
 }
 STEADY_CASES=list(CASES)
 CASES.update({
- 'save_late':dict(nv='build/perf-lobby/pocket-nv-original',script='tests/gameplay/save_late.cfg',frames=120,prefix=40),
- 'save_reuse':dict(nv='build/perf-lobby/pocket-nv-original',script='tests/gameplay/save_reuse.cfg',frames=180,prefix=40),
+ 'save_late':dict(nv='build/perf-lobby/pocket-nv-original',script='src/halflife/tests/gameplay/save_late.cfg',frames=120,prefix=40),
+ 'save_reuse':dict(nv='build/perf-lobby/pocket-nv-original',script='src/halflife/tests/gameplay/save_reuse.cfg',frames=180,prefix=40),
 })
 def sha(p):return hashlib.sha256(Path(p).read_bytes()).hexdigest()
 def rows(p):return list(csv.DictReader(p.open()))
@@ -55,7 +55,7 @@ def run(args,name,elf):
   if cfg.get('nv'):shutil.copytree(ROOT/cfg['nv'],nv)
   else:nv.mkdir()
   command='-pocket-report 20 +host_framerate 0.1 +gl_pocket_profile 0 '+cfg.get('command','+exec pocket-chapter.cfg')
-  cmd=[str(args.qsim),str(elf),'--app',str(ROOT/'tests/engine.app'),'--data-dir',str(data),'--nv-dir',str(nv),
+  cmd=[str(args.qsim),str(elf),'--app',str(ROOT/'src/halflife/tests/engine.app'),'--data-dir',str(data),'--nv-dir',str(nv),
    '--out',str(result),'--args',command,'--clock-quantum','20000','--mem','strict','--seed-mem','197',
    '--gpu-sched','lazy','--frames',str(n),'--max-insns','15000000000','--ppm-every','40','--profile','--quiet']
   if cfg.get('controls'):cmd+=['--input-script',str(ROOT/cfg['controls'])]
@@ -115,10 +115,10 @@ def main():
  p.add_argument('--allow-command-changes',action='store_true',help='allow command batching changes; every pixel/depth hash and pixel count must still match')
  args=p.parse_args();args.out=args.out.resolve();args.qsim=args.qsim.resolve();args.baseline=args.baseline.resolve()
  sources=[ROOT/'tools/build_xash.py',ROOT/'tools/measure_cpu_workloads.py']
- for directory in ('src/renderer/gpu','src/xash','src/fs','src/platform'):
+ for directory in ('src/halflife/renderer/gpu','src/halflife/xash','src/halflife/fs','src/halflife/platform'):
   sources.extend(sorted((ROOT/directory).iterdir()))
  args.source_sha256={str(p.relative_to(ROOT)):sha(p) for p in sources if p.is_file()}
- inputs=[ROOT/'tests/engine.app',ROOT/'build/game-data/hlvalve.pak',ROOT/'build/game-data/extras.pak']
+ inputs=[ROOT/'src/halflife/tests/engine.app',ROOT/'build/game-data/hlvalve.pak',ROOT/'build/game-data/extras.pak']
  for name in args.cases:
   cfg=CASES[name]
   inputs.extend(ROOT/cfg[k] for k in ('controls','script') if cfg.get(k))

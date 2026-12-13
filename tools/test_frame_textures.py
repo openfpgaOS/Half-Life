@@ -22,7 +22,7 @@ def run(elf, qsim, data, output, schedule, expect_failure):
     output.mkdir(parents=True, exist_ok=True)
     nv = output / "nv"
     nv.mkdir(exist_ok=True)
-    command = [str(qsim.resolve()), str(elf.resolve()), "--app", str(ROOT / "tests/engine.app"),
+    command = [str(qsim.resolve()), str(elf.resolve()), "--app", str(ROOT / "src/halflife/tests/engine.app"),
                "--data-dir", str(data), "--nv-dir", str(nv), "--out", str(output),
                "--args", "-pocket-frame-texture-test", "--clock-quantum", "5000",
                "--mem", "strict", "--seed-mem", "197", "--gpu-sched", schedule,
@@ -76,8 +76,8 @@ def main():
                  for schedule in ("eager", "lazy")]
     proof = dict(passed=True, elf_sha256=digest(elf), qsim_sha256=digest(args.qsim), runs=runs,
                  source_sha256={p: digest(ROOT / p) for p in
-                     ("src/renderer/gpu/of_gl1.c", "src/renderer/gpu/of_emit_q2.c",
-                      "src/renderer/gpu/pocket_frame_texture_test.inc", "tools/test_frame_textures.py")},
+                     ("src/halflife/renderer/gpu/of_gl1.c", "src/halflife/renderer/gpu/of_emit_q2.c",
+                      "src/halflife/renderer/gpu/pocket_frame_texture_test.inc", "tools/test_frame_textures.py")},
                  fixtures={name: digest(data / name) for name in ("hlvalve.pak", "extras.pak")},
                  checks=["real GL quad submission after deferred frame acquisition",
                          "fast-memory and dynamic SDRAM textures, with and without alpha holes",

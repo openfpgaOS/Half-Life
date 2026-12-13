@@ -52,7 +52,7 @@ def main():
                             path.write_bytes(b"BAD!" + bytes(8))
                         elif not path.exists():
                             path.symlink_to(data / filename)
-                command = [str(qsim), str(elf.resolve()), "--app", str(ROOT / "tests/engine.app"),
+                command = [str(qsim), str(elf.resolve()), "--app", str(ROOT / "src/halflife/tests/engine.app"),
                            "--data-dir", str(test_data.resolve()), "--out", str(out.resolve()),
                            "--args", "-pocket-frames 3", "--max-insns", "2000000000",
                            "--mem", "strict", "--seed-mem", "197", "--gpu-sched", "lazy",

@@ -15,7 +15,7 @@ def main():
     for name,source in (('baseline',args.baseline),('candidate',args.candidate)):
         folder=args.out/name;folder.mkdir();elf=folder/'halflife.elf';shutil.copy2(source,elf)
         shutil.copytree(args.nv,folder/'nv')
-        cmd=[str(args.qsim.resolve()),str(elf),'--app',str(ROOT/'tests/engine.app'),
+        cmd=[str(args.qsim.resolve()),str(elf),'--app',str(ROOT/'src/halflife/tests/engine.app'),
             '--data-dir',str(ROOT/'build/game-data'),'--nv-dir',str(folder/'nv'),'--out',str(folder/'run'),
             '--args','-pocket-report 20 +host_framerate 0.1 +gl_pocket_profile 0 +load audit',
             '--clock-quantum','20000','--mem','strict','--seed-mem','197','--gpu-sched','lazy',

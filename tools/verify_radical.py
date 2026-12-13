@@ -115,7 +115,7 @@ def main():
     assert textures['passed'] and textures['elf_sha256'] == elf_hash
     rtl = read(RUN / 'skin-rtl/verification.json')
     assert rtl['passed']
-    assert rtl['source_sha256'][str(ROOT / 'tests/gpu_triangles_rtl.cpp')] == sha(ROOT / 'tests/gpu_triangles_rtl.cpp')
+    assert rtl['source_sha256'][str(ROOT / 'src/halflife/tests/gpu_triangles_rtl.cpp')] == sha(ROOT / 'src/halflife/tests/gpu_triangles_rtl.cpp')
     native = (RUN / 'native-tests.log').read_text()
     assert '\nOK\n' in native and 'GPU skin packets:' in native and 'mesh LOD:' in native
     inputs[str((RUN / 'native-tests.log').relative_to(ROOT))] = sha(RUN / 'native-tests.log')
@@ -124,8 +124,9 @@ def main():
         assert (ROOT / name).read_bytes() == (ROOT.parent / 'openfpgaSDK' / name).read_bytes()
         sdk[name] = sha(ROOT / name)
     files = [ROOT / 'README.md', ROOT / 'dist/halflife/Cores/thinkelastic.halflife/core.json']
-    for directory in ('src/platform', 'src/xash', 'src/renderer/gpu', 'src/halflife', 'tools', 'tests'):
-        files += [p for p in (ROOT / directory).rglob('*') if p.is_file() and '__pycache__' not in p.parts]
+    for directory in ('src/halflife/platform', 'src/halflife/xash', 'src/halflife/renderer/gpu', 'src/halflife', 'tools', 'src/halflife/tests'):
+        files += [p for p in (ROOT / directory).rglob('*') if p.is_file() and '__pycache__' not in p.parts
+            and not p.is_relative_to(ROOT / 'src/halflife/vendor')]
     report = dict(passed=True, version='0.4.17-dev', elf_sha256=elf_hash,
         baseline_elf_sha256=baseline_hash, qsim_sha256=sha(qsim),
         source_sha256={str(p.relative_to(ROOT)): sha(p) for p in files}, input_sha256=inputs,

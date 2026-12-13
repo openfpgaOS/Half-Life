@@ -383,7 +383,7 @@ hlp_pose_ready:
     if head.count(marker)!=1:raise ValueError("Review temporary entity update start")
     # A flying entity's world collision: the engine's pfnSetTraceHull and
     # pfnPlayerTrace in one direct call with the same result
-    # (src/xash/pocket_tent_trace.inc).
+    # (src/halflife/xash/pocket_tent_trace.inc).
     world_trace=('\t\t\t\t\tgEngfuncs.pEventAPI->EV_SetTraceHull( 2 );\n\n'
         '\t\t\t\t\tgEngfuncs.pEventAPI->EV_PlayerTrace( pTemp->entity.prevstate.origin, pTemp->entity.origin, PM_STUDIO_BOX | PM_WORLD_ONLY, -1, &pmtrace );\n')
     if tail.count(world_trace)!=1:raise ValueError("Review temporary entity world collision")
@@ -582,7 +582,7 @@ def build(source, output, cross, jobs):
                 "dlls", "dlls/wpn_shared", "cl_dll", "cl_dll/hl"]
     flags += ["-I" + str(source / path) for path in includes]
     flags.insert(0,"-I"+str(output/'overlay/dlls'))
-    flags += ["-I" + str(ROOT / "src/platform")]
+    flags += ["-I" + str(ROOT / "src/halflife/platform")]
     module_options, objects = {}, {}
     # Make paths are absolute and quoted in recipes; this build expects no
     # whitespace in source/output paths because dependency files use Make syntax.
@@ -597,7 +597,7 @@ def build(source, output, cross, jobs):
             objects[module].append(obj)
             unit_flags = list(flags) + size_flags(unit)
             if module == "client":
-                unit_flags += ["-DCLIENT_DLL=1", "-DINTERNAL_VGUI_SUPPORT=1", "-I" + str(ROOT / "src/platform")]
+                unit_flags += ["-DCLIENT_DLL=1", "-DINTERNAL_VGUI_SUPPORT=1", "-I" + str(ROOT / "src/halflife/platform")]
             if source / "freevgui" in unit.parents:
                 unit_flags += ["-I" + str(source / "freevgui")]
             if unit.suffix == ".cpp":
@@ -646,7 +646,7 @@ def build(source, output, cross, jobs):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--source", type=Path, default=ROOT / "vendor/hlsdk")
+    parser.add_argument("--source", type=Path, default=ROOT / "src/halflife/vendor/hlsdk")
     parser.add_argument("--output", type=Path, default=ROOT / "build/hlsdk")
     parser.add_argument("--cross", default="riscv64-elf-")
     parser.add_argument("--jobs", type=int, default=4)

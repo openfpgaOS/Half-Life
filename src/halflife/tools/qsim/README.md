@@ -29,7 +29,7 @@ from the rest of this repository, plus the core-profile corrections below:
 | `pocket_mixer.c`, `pocket_mixer.h` | `tools/qsim_mixer.c`, `tools/qsim_mixer.h` (hardware mixer) |
 | `pocket_async_file.c` | `tools/qsim_async_file.c` (async data-slot reads) |
 | `qsim_os30.c` | `tools/qsim_os30.c` (os30 triangles and the Half-Life fragment unit, GPL-3.0-or-later) |
-| `pocket_fragment.h`, `pocket_fog.h` | `src/renderer/gpu/` (GPL-3.0-or-later) |
+| `pocket_fragment.h`, `pocket_fog.h` | `src/halflife/renderer/gpu/` (GPL-3.0-or-later) |
 
 Before those corrections the full-profile build compiled to the same code as
 the binary behind the recorded performance measurements (sha256
@@ -97,8 +97,8 @@ With `--core`, every macro of the core is accounted for (`build_qsim.py`):
 
 The caps word is `HW_FEATURES_RESOLVED` evaluated with the parameters os30
 `core_top.v` passes; the build stops if that RTL text changes until the rule
-is reviewed. `tests/test_qsim_core.py` checks the rule against the value a
-Pocket reports, and `tests/qsim_core_profile_test.c` (run by every `--core`
+is reviewed. `src/halflife/tests/test_qsim_core.py` checks the rule against the value a
+Pocket reports, and `src/halflife/tests/qsim_core_profile_test.c` (run by every `--core`
 build) checks the drains, mirroring and RGB565-only draws.
 `QSIM_GC_NO_UPLOAD_CMD=1` / `QSIM_GC_NO_LIGHTMAP=1` hide the two gc commands
 at run time. `tools/test_gpu_rtl.py` compiles the model's `gpu.c` with the

@@ -26,7 +26,7 @@ The SDK supplies musl; the game does not link newlib or libstdc++.
 ```sh
 # Native tools, for a machine without an accessible container daemon:
 export USE_QUARTUS_CONTAINER=0 USE_SDK_CONTAINER=0
-make -C src/halflife/fpga            # stage vendor/core-pin.json, fit, timing, assembly (no firmware build)
+make -C src/halflife/fpga            # stage src/halflife/vendor/core-pin.json, fit, timing, assembly (no firmware build)
 make -C src/halflife/fpga publish    # only after timing closes: FPGA + pinned SDK kernel into runtime/
 make clean CORE=halflife
 make -C src/halflife prepare-data VALVE="/path/to/Half-Life/valve"
@@ -56,13 +56,13 @@ The SDK's compiler stamps prevent mixing host and container objects.
 The FPGA core is the standard os30 of openfpgaCore 0.9.7, the image SDK 0.9.10
 ships as `os30.rbf_r`: since that release, plain os30 is the Half-Life profile at
 the 95 MHz Pocket clock (seed 36). It is built from one pinned source,
-`vendor/core-pin.json`: an openfpgaCore commit (exported with `git archive`) and
+`src/halflife/vendor/core-pin.json`: an openfpgaCore commit (exported with `git archive`) and
 SHA-256 pins for the generated inputs git does not track (the os30 CPU netlist
 and the boot ROM `firmware.mif`) and for the SDK kernel (`os.bin`, `loader.bin`,
 read from the pinned SDK commit) that boot ROM was linked with. The profile is
 plain `make build VARIANT=os30` in the staged tree; the core keeps the pinned
 `firmware.mif` (`KEEP_FIRMWARE_MIF=1`) and never rebuilds firmware, so the
-bitstream always pairs with the pinned kernel. `vendor/sdk-publish.json` records
+bitstream always pairs with the pinned kernel. `src/halflife/vendor/sdk-publish.json` records
 the published runtime pair; it changes only when `publish` replaces FPGA and
 kernel together. The SDK headers and `sdk.mk` in `src/sdk` are synced from
 openfpgaSDK and are independent of that pair.
@@ -1254,9 +1254,9 @@ fog table in one M10K (`INCLUDE_HLP_FOG_M10K`) and the SDRAM write buffer in an 
 prefetch (`INCLUDE_Z_PREFETCH`; `OS30_HALFLIFE_DEPTH_PREFETCH=0` drops it) and the
 exclusion of the SM64 raw-load engine. The CPU is the os30 configuration with
 single-cycle shifts and the early BTB redirect (`configs/os30.cfg` `RELAXED_SHIFT=0`,
-`RELAXED_BTB=0`); its generated netlist is pinned by hash in `vendor/core-pin.json`.
+`RELAXED_BTB=0`); its generated netlist is pinned by hash in `src/halflife/vendor/core-pin.json`.
 The pinned commit contains all of them (openfpgaCore 0.9.7). The renderer side lives in
-`src/renderer/gpu/pocket_gl_fragment.inc`. `tools/fragment_core.py` stages the pinned
+`src/halflife/renderer/gpu/pocket_gl_fragment.inc`. `tools/fragment_core.py` stages the pinned
 tree without writing to either sibling repository; `tools/build_fragment_core.py`
 publishes `os30.rbf_r` only when fit and static timing checks pass. Physical
 Pocket validation is still required.
@@ -1518,7 +1518,7 @@ Shell casings, gibs and splinters went through the full path of an animated
 character, close to 1 ms of CPU time for a 20-triangle piece:
 
 - 94 of the 110 small single-sequence models never move against themselves. Their
-  bones are posed once (`src/platform/rigid_pose.c`) and only those the selected
+  bones are posed once (`src/halflife/platform/rigid_pose.c`) and only those the selected
   body uses are placed. `cl_pocket_rigid 0` restores the normal path.
 - Debris off screen is rejected by a sphere before its matrix is built, and nearby
   debris, gibs and pickups reuse their floor light for up to 4 frames (8 at rest)
@@ -1539,7 +1539,7 @@ allocation changed which hidden models were drawn (intro frames 227-243). The ta
 is now open-addressed: a record lives until the level changes, a full table drops
 only records idle for 64 frames, and an object that still finds no room is drawn.
 The sample corner of a small model follows the order objects were first tested, not
-their address. `tests/test_occlusion_slots.py` checks two address layouts against a
+their address. `src/halflife/tests/test_occlusion_slots.py` checks two address layouts against a
 reference; the same ELF now renders identically with extra start-up allocations.
 `hot_order.txt` is rebuilt from gameplay frames only (loading subtracted); it makes
 drawing about 0.5 ms faster and a map load about 1 % slower.
@@ -1561,7 +1561,7 @@ the numbers above. c2a5e without firing is 0.5 to 1 ms slower in the CPU model
 Monsters that hold a frame, loop a sequence whose length the 10 Hz tick divides, or
 share an animation state recompute identical skeletons. Exact memos now skip them; every
 key holds all input bits, model memory is named by address plus a generation the engine
-bumps whenever model or sequence-group memory is freed (`src/platform/pose_memo.h`):
+bumps whenever model or sequence-group memory is freed (`src/halflife/platform/pose_memo.h`):
 
 - Client `StudioCalcRotations` local poses and engine per-bone results (now across
   ticks, keyed by trig mode too) live in rings of per-bone records sized to each model.
@@ -1581,7 +1581,7 @@ computes as the original code. Of the measured scenes, `c2a5e` and `c4a3` play w
 whose last `HLP_MEM` line shows more allocation failures, or fewer rigs or LOD bytes, than
 the control.
 
-Five fighting grunts (`tests/gameplay/grunts.cfg`): 7.4 ms less CPU per frame in the
+Five fighting grunts (`src/halflife/tests/gameplay/grunts.cfg`): 7.4 ms less CPU per frame in the
 model, worst frame 228 -> 207 ms. Not measured on a device.
 
 Release 0.5.1 adds five smaller exact savings:
@@ -1594,9 +1594,9 @@ Release 0.5.1 adds five smaller exact savings:
 - Sound updates, silence checks, mixing and spatialization visit only the channels
   in the used-channel bitset (`pocket_hw_audio.inc`).
 - An untouched stereo ring that is already silent is reused instead of cleared again
-  (`src/xash/audio.c`).
+  (`src/halflife/xash/audio.c`).
 - Delta encoding decides the common unchanged fields inline and sends the rest to the
-  original comparator (`tools/build_xash.py`, `tests/test_delta_shortcut.py`).
+  original comparator (`tools/build_xash.py`, `src/halflife/tests/test_delta_shortcut.py`).
 
 Together they take 1.1 to 3.0% of the CPU time off each measured scene (grunts
 126.0 -> 124.1 ms, `c4a3` 66.8 -> 65.3 ms), with identical pixels, depth, audio and
@@ -1718,10 +1718,10 @@ above 150 ms of CPU time 1,056 / 283. Not measured on a device.
   the far side of a split is solid from the walk of that side instead of a separate descent
   (`tools/specialize_hull.py`). World-only traces of shells and gibs skip the entity loop, and
   the portal walk is skipped until a map links a portal. Results are identical bit for bit;
-  `tests/test_trace_bounds.py` compares the walks and the hitbox rejection with Xash's own code.
+  `src/halflife/tests/test_trace_bounds.py` compares the walks and the hitbox rejection with Xash's own code.
 - **Autosaves** stopped the game for 1.2 to 1.8 s, and again a few seconds later. Collecting
   the state takes one frame of 0.5 to 0.65 s; compression and then the writing of the save
-  memory follow in slices of about 10 ms per frame (`src/xash/storage.c`,
+  memory follow in slices of about 10 ms per frame (`src/halflife/xash/storage.c`,
   `hlp_vfs_commit_tick`), 6 to 9 s in all. The previous checkpoint stands until the last step;
   a slice waits for a background read that is under way, because both use the same memory
   chip. Saves made by the player, quitting and level changes write at once (2 to 3 s when the
@@ -1950,7 +1950,7 @@ files; `--core build/halflife-core` models exactly the staged core's GPU
 profile (caps word, clock, gc and lean os30 decode), which is how
 `gpu-fragment-sweep`, `gpu-fragment-rtl` and `boot-test` build theirs.
 `QSIM_SOURCE` or `QSIM` can select another checkout of that model or a prebuilt binary. Bootstrap records the exact imported files in
-`vendor/reference.json`; override `SDK_SOURCE` or `CROSS` as needed.
+`src/halflife/vendor/reference.json`; override `SDK_SOURCE` or `CROSS` as needed.
 
 The earlier diagnostic remains available as `make -C src/halflife diagnostic simulate platform-package`.
 Its color bars and tone test are separate from the game. See `NOTICE` and `LICENSES`

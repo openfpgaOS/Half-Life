@@ -31,14 +31,14 @@ IMPORTED := src/halflife/.sdk-imported
 OBJ := build/obj
 ARCH := -march=rv32imafc -mabi=ilp32f
 WARN := -Wall -Wextra -Werror
-CPPFLAGS := -Isrc/platform -I$(SDK)/include
+CPPFLAGS := -Isrc/halflife/platform -I$(SDK)/include
 CFLAGS := $(ARCH) -std=c11 -O2 $(WARN) -ffunction-sections -fdata-sections \
 	-fno-strict-aliasing -fno-tree-loop-distribute-patterns \
 	-falign-functions=16 -falign-loops=8 -nostdinc -isystem $(SDK)/musl/include -MMD -MP
 LDFLAGS := $(ARCH) -static -nostdlib -T$(SDK)/app.ld -Wl,--gc-sections \
 	-Wl,--no-warn-rwx-segments
-SOURCES := src/platform/input.c src/platform/audio.c src/platform/pak.c \
-	src/platform/pocket.c src/platform/selftest.c src/diagnostic/main.c
+SOURCES := src/halflife/platform/input.c src/halflife/platform/audio.c src/halflife/platform/pak.c \
+	src/halflife/platform/pocket.c src/halflife/platform/selftest.c src/halflife/diagnostic/main.c
 OBJECTS := $(patsubst %.c,$(OBJ)/%.o,$(SOURCES)) $(OBJ)/sdk_init.o
 CRT := $(SDK)/musl/lib/crt1.o $(SDK)/musl/lib/crti.o
 
@@ -72,134 +72,134 @@ build/halflife-platform.elf: $(OBJECTS) $(SDK)/app.ld
 	$(CROSS)size $@
 	$(PYTHON) tools/check_elf.py $@
 
-build/platform-tests: tests/platform_test.c src/platform/input.c src/platform/audio.c src/platform/pak.c src/platform/selftest.c $(wildcard src/platform/*.h)
+build/platform-tests: src/halflife/tests/platform_test.c src/halflife/platform/input.c src/halflife/platform/audio.c src/halflife/platform/pak.c src/halflife/platform/selftest.c $(wildcard src/halflife/platform/*.h)
 	@mkdir -p build
-	$(HOST_CC) -std=c11 -g -O1 $(WARN) -Isrc/platform -fsanitize=address,undefined \
-		-fno-omit-frame-pointer tests/platform_test.c src/platform/input.c \
-		src/platform/audio.c src/platform/pak.c src/platform/selftest.c -o $@
+	$(HOST_CC) -std=c11 -g -O1 $(WARN) -Isrc/halflife/platform -fsanitize=address,undefined \
+		-fno-omit-frame-pointer src/halflife/tests/platform_test.c src/halflife/platform/input.c \
+		src/halflife/platform/audio.c src/halflife/platform/pak.c src/halflife/platform/selftest.c -o $@
 
-build/zone-tests: tests/zone_allocator_test.c src/xash/zone_allocator.c vendor/dlmalloc/dlmalloc.c
+build/zone-tests: src/halflife/tests/zone_allocator_test.c src/halflife/xash/zone_allocator.c src/halflife/vendor/dlmalloc/dlmalloc.c
 	$(HOST_CC) -std=c11 -D_GNU_SOURCE -DHLP_ZONE_TESTING -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer \
-		tests/zone_allocator_test.c src/xash/zone_allocator.c -o $@
+		src/halflife/tests/zone_allocator_test.c src/halflife/xash/zone_allocator.c -o $@
 
-build/render-kernels-tests: tests/render_kernels_test.c src/platform/render_math.h src/renderer/pocket_blit.h
+build/render-kernels-tests: src/halflife/tests/render_kernels_test.c src/halflife/platform/render_math.h src/halflife/renderer/pocket_blit.h
 	@mkdir -p build
-	$(HOST_CC) -std=c11 -O3 $(WARN) -fno-strict-aliasing -fno-math-errno -Isrc/platform -Isrc/renderer \
-		-fsanitize=address,undefined tests/render_kernels_test.c -lm -o $@
+	$(HOST_CC) -std=c11 -O3 $(WARN) -fno-strict-aliasing -fno-math-errno -Isrc/halflife/platform -Isrc/halflife/renderer \
+		-fsanitize=address,undefined src/halflife/tests/render_kernels_test.c -lm -o $@
 
-build/trig-cache-tests: tests/trig_cache_test.c src/platform/trig_cache.c src/platform/render_math.h src/platform/float_math.h \
-		src/platform/memo_storage.h src/platform/pose_memo.h
-	$(HOST_CC) -std=c11 -O3 $(WARN) -Isrc/platform -fno-builtin -fsanitize=address,undefined \
-		tests/trig_cache_test.c src/platform/trig_cache.c \
+build/trig-cache-tests: src/halflife/tests/trig_cache_test.c src/halflife/platform/trig_cache.c src/halflife/platform/render_math.h src/halflife/platform/float_math.h \
+		src/halflife/platform/memo_storage.h src/halflife/platform/pose_memo.h
+	$(HOST_CC) -std=c11 -O3 $(WARN) -Isrc/halflife/platform -fno-builtin -fsanitize=address,undefined \
+		src/halflife/tests/trig_cache_test.c src/halflife/platform/trig_cache.c \
 		-Wl,--wrap=sinf -Wl,--wrap=cosf -Wl,--wrap=sin -Wl,--wrap=cos -lm -o $@
 
-build/xash-audio-tests: tests/xash_audio_test.c src/xash/audio.c src/platform/audio.c $(wildcard tests/xash_stubs/*.h)
-	$(HOST_CC) -std=c11 -O2 $(WARN) -Itests/xash_stubs -I$(SDK)/include \
-		-fsanitize=address,undefined tests/xash_audio_test.c src/platform/audio.c -o $@
+build/xash-audio-tests: src/halflife/tests/xash_audio_test.c src/halflife/xash/audio.c src/halflife/platform/audio.c $(wildcard src/halflife/tests/xash_stubs/*.h)
+	$(HOST_CC) -std=c11 -O2 $(WARN) -Isrc/halflife/tests/xash_stubs -I$(SDK)/include \
+		-fsanitize=address,undefined src/halflife/tests/xash_audio_test.c src/halflife/platform/audio.c -o $@
 
-build/xash-performance-tests: tests/xash_performance_test.c src/xash/performance.c tests/xash_stubs/common.h
-	$(HOST_CC) -std=c11 -O2 $(WARN) -Itests/xash_stubs -I$(SDK)/include \
-		-fsanitize=address,undefined tests/xash_performance_test.c -o $@
+build/xash-performance-tests: src/halflife/tests/xash_performance_test.c src/halflife/xash/performance.c src/halflife/tests/xash_stubs/common.h
+	$(HOST_CC) -std=c11 -O2 $(WARN) -Isrc/halflife/tests/xash_stubs -I$(SDK)/include \
+		-fsanitize=address,undefined src/halflife/tests/xash_performance_test.c -o $@
 
-build/qsim-audio-stream-tests: tests/qsim_audio_stream_test.c tools/qsim_audio_stream.c
+build/qsim-audio-stream-tests: src/halflife/tests/qsim_audio_stream_test.c tools/qsim_audio_stream.c
 	$(HOST_CC) -std=c11 -O2 $(WARN) -fsanitize=address,undefined $< -o $@
 
-build/qsim-mixer-tests: tests/qsim_mixer_test.c tools/qsim_mixer.c tools/qsim_mixer.h
+build/qsim-mixer-tests: src/halflife/tests/qsim_mixer_test.c tools/qsim_mixer.c tools/qsim_mixer.h
 	$(HOST_CC) -std=c11 -O2 $(WARN) -fsanitize=address,undefined $< -o $@
 
-build/gpu-color-tests: tests/gpu_color_test.c src/renderer/gpu/pocket_blend.h
+build/gpu-color-tests: src/halflife/tests/gpu_color_test.c src/halflife/renderer/gpu/pocket_blend.h
 	@mkdir -p build
-	$(HOST_CC) -std=c11 -O2 $(WARN) -Isrc/renderer/gpu -fsanitize=address,undefined tests/gpu_color_test.c -lm -o $@
+	$(HOST_CC) -std=c11 -O2 $(WARN) -Isrc/halflife/renderer/gpu -fsanitize=address,undefined src/halflife/tests/gpu_color_test.c -lm -o $@
 
-build/studio-scratch-tests: tests/studio_scratch_test.c src/renderer/gpu/pocket_studio_scratch.inc
+build/studio-scratch-tests: src/halflife/tests/studio_scratch_test.c src/halflife/renderer/gpu/pocket_studio_scratch.inc
 	@mkdir -p build
-	$(HOST_CC) -std=c11 -g -O1 $(WARN) -Isrc/renderer/gpu -fsanitize=address,undefined tests/studio_scratch_test.c -o $@
+	$(HOST_CC) -std=c11 -g -O1 $(WARN) -Isrc/halflife/renderer/gpu -fsanitize=address,undefined src/halflife/tests/studio_scratch_test.c -o $@
 
-build/topology-tests: tests/topology_test.c src/renderer/gpu/pocket_gl_topology.inc
-	$(HOST_CC) -std=c11 -O2 $(WARN) -Isrc/renderer/gpu -fsanitize=address,undefined $< -o $@
+build/topology-tests: src/halflife/tests/topology_test.c src/halflife/renderer/gpu/pocket_gl_topology.inc
+	$(HOST_CC) -std=c11 -O2 $(WARN) -Isrc/halflife/renderer/gpu -fsanitize=address,undefined $< -o $@
 
-build/mesh-lod-tests: tests/mesh_lod_test.c src/renderer/gpu/pocket_mesh_lod.c src/renderer/gpu/pocket_mesh_lod.h src/renderer/gpu/pocket_lod_policy.h
-	$(HOST_CC) -std=c11 -O2 $(WARN) -Isrc/renderer/gpu -fsanitize=address,undefined,float-cast-overflow $< src/renderer/gpu/pocket_mesh_lod.c -lm -o $@
+build/mesh-lod-tests: src/halflife/tests/mesh_lod_test.c src/halflife/renderer/gpu/pocket_mesh_lod.c src/halflife/renderer/gpu/pocket_mesh_lod.h src/halflife/renderer/gpu/pocket_lod_policy.h
+	$(HOST_CC) -std=c11 -O2 $(WARN) -Isrc/halflife/renderer/gpu -fsanitize=address,undefined,float-cast-overflow $< src/halflife/renderer/gpu/pocket_mesh_lod.c -lm -o $@
 
-build/studio-lod-data-tests: tests/studio_lod_data_test.c src/renderer/gpu/pocket_studio_lod_data.c src/renderer/gpu/pocket_studio_lod_data.h src/renderer/gpu/pocket_mesh_lod.c src/renderer/gpu/pocket_mesh_lod.h
-	$(HOST_CC) -std=c11 -O2 $(WARN) -Isrc/renderer/gpu -Ivendor/xash3d/engine -Ivendor/xash3d/common -Ivendor/xash3d/3rdparty/library_suffix/include -fsanitize=address,undefined,float-cast-overflow $< src/renderer/gpu/pocket_studio_lod_data.c src/renderer/gpu/pocket_mesh_lod.c -lm -o $@
+build/studio-lod-data-tests: src/halflife/tests/studio_lod_data_test.c src/halflife/renderer/gpu/pocket_studio_lod_data.c src/halflife/renderer/gpu/pocket_studio_lod_data.h src/halflife/renderer/gpu/pocket_mesh_lod.c src/halflife/renderer/gpu/pocket_mesh_lod.h
+	$(HOST_CC) -std=c11 -O2 $(WARN) -Isrc/halflife/renderer/gpu -Isrc/halflife/vendor/xash3d/engine -Isrc/halflife/vendor/xash3d/common -Isrc/halflife/vendor/xash3d/3rdparty/library_suffix/include -fsanitize=address,undefined,float-cast-overflow $< src/halflife/renderer/gpu/pocket_studio_lod_data.c src/halflife/renderer/gpu/pocket_mesh_lod.c -lm -o $@
 
-build/studio-lod-zone-tests: tests/studio_lod_data_test.c src/renderer/gpu/pocket_lod_alloc.h src/renderer/gpu/pocket_studio_lod_data.c src/renderer/gpu/pocket_mesh_lod.c
-	$(HOST_CC) -std=gnu11 -O2 $(WARN) -D__OPENFPGAOS__ -DHLP_TEST_ZONE -Isrc/renderer/gpu -Ivendor/xash3d/engine -Ivendor/xash3d/common -Ivendor/xash3d/3rdparty/library_suffix/include -fsanitize=address,undefined,float-cast-overflow $< src/renderer/gpu/pocket_studio_lod_data.c src/renderer/gpu/pocket_mesh_lod.c -lm -o $@
+build/studio-lod-zone-tests: src/halflife/tests/studio_lod_data_test.c src/halflife/renderer/gpu/pocket_lod_alloc.h src/halflife/renderer/gpu/pocket_studio_lod_data.c src/halflife/renderer/gpu/pocket_mesh_lod.c
+	$(HOST_CC) -std=gnu11 -O2 $(WARN) -D__OPENFPGAOS__ -DHLP_TEST_ZONE -Isrc/halflife/renderer/gpu -Isrc/halflife/vendor/xash3d/engine -Isrc/halflife/vendor/xash3d/common -Isrc/halflife/vendor/xash3d/3rdparty/library_suffix/include -fsanitize=address,undefined,float-cast-overflow $< src/halflife/renderer/gpu/pocket_studio_lod_data.c src/halflife/renderer/gpu/pocket_mesh_lod.c -lm -o $@
 
 test: build/studio-lod-data-tests build/studio-lod-zone-tests
 
-build/studio-skin-tests: tests/studio_skin_test.c src/renderer/gpu/pocket_studio_skin.inc src/renderer/gpu/pocket_studio_stream.inc src/renderer/gpu/pocket_model_packets.inc src/renderer/gpu/pocket_gl_topology.inc src/renderer/gpu/pocket_studio_dense.h
-	$(HOST_CC) -std=gnu11 -O2 -Wall -Wextra -Wno-unused-function -Wno-unused-variable -Wno-misleading-indentation -Isrc/renderer/gpu -fsanitize=address,undefined,float-cast-overflow $< -lm -o $@
+build/studio-skin-tests: src/halflife/tests/studio_skin_test.c src/halflife/renderer/gpu/pocket_studio_skin.inc src/halflife/renderer/gpu/pocket_studio_stream.inc src/halflife/renderer/gpu/pocket_model_packets.inc src/halflife/renderer/gpu/pocket_gl_topology.inc src/halflife/renderer/gpu/pocket_studio_dense.h
+	$(HOST_CC) -std=gnu11 -O2 -Wall -Wextra -Wno-unused-function -Wno-unused-variable -Wno-misleading-indentation -Isrc/halflife/renderer/gpu -fsanitize=address,undefined,float-cast-overflow $< -lm -o $@
 
 test: build/studio-skin-tests
 
-build/water-phase-tests: tests/water_phase_test.c src/renderer/gpu/pocket_water.h
-	$(HOST_CC) -std=c11 -O3 $(WARN) -Isrc/renderer/gpu -fsanitize=address,undefined,float-cast-overflow $< -lm -o $@
+build/water-phase-tests: src/halflife/tests/water_phase_test.c src/halflife/renderer/gpu/pocket_water.h
+	$(HOST_CC) -std=c11 -O3 $(WARN) -Isrc/halflife/renderer/gpu -fsanitize=address,undefined,float-cast-overflow $< -lm -o $@
 
-build/effect-batch-tests: tests/effect_batch_test.c src/renderer/gpu/pocket_effect_batch.h
-	$(HOST_CC) -std=c11 -O2 $(WARN) -Isrc/renderer/gpu -fsanitize=address,undefined $< -o $@
+build/effect-batch-tests: src/halflife/tests/effect_batch_test.c src/halflife/renderer/gpu/pocket_effect_batch.h
+	$(HOST_CC) -std=c11 -O2 $(WARN) -Isrc/halflife/renderer/gpu -fsanitize=address,undefined $< -o $@
 
-build/float-math-tests: tests/float_math_test.c src/platform/float_math.h
-	$(HOST_CC) -std=c11 -O3 $(WARN) -Isrc/platform -ffp-contract=off -fsanitize=address,undefined,float-cast-overflow $< -lm -o $@
+build/float-math-tests: src/halflife/tests/float_math_test.c src/halflife/platform/float_math.h
+	$(HOST_CC) -std=c11 -O3 $(WARN) -Isrc/halflife/platform -ffp-contract=off -fsanitize=address,undefined,float-cast-overflow $< -lm -o $@
 
-build/scalar-math-tests: tests/scalar_math_test.c src/platform/clock_math.h src/platform/network_math.h
-	$(HOST_CC) -std=c11 -O3 $(WARN) -Isrc/platform -ffp-contract=off -fsanitize=address,undefined,float-cast-overflow $< -lm -o $@
+build/scalar-math-tests: src/halflife/tests/scalar_math_test.c src/halflife/platform/clock_math.h src/halflife/platform/network_math.h
+	$(HOST_CC) -std=c11 -O3 $(WARN) -Isrc/halflife/platform -ffp-contract=off -fsanitize=address,undefined,float-cast-overflow $< -lm -o $@
 
 test: build/effect-batch-tests build/float-math-tests build/scalar-math-tests
 
-build/memcmp-tests: tests/memcmp_test.c src/platform/memcmp.c
+build/memcmp-tests: src/halflife/tests/memcmp_test.c src/halflife/platform/memcmp.c
 	$(HOST_CC) -std=c11 -O2 $(WARN) -fno-builtin -Dmemcmp=hlp_memcmp -fsanitize=address,undefined $^ -o $@
 
 test: build/memcmp-tests
 
-build/visual-pose-tests: tests/visual_pose_test.c src/platform/visual_pose.c src/platform/visual_pose.h
-	$(HOST_CC) -std=c11 -O2 $(WARN) -Isrc/platform -fsanitize=address,undefined $< src/platform/visual_pose.c -lm -o $@
+build/visual-pose-tests: src/halflife/tests/visual_pose_test.c src/halflife/platform/visual_pose.c src/halflife/platform/visual_pose.h
+	$(HOST_CC) -std=c11 -O2 $(WARN) -Isrc/halflife/platform -fsanitize=address,undefined $< src/halflife/platform/visual_pose.c -lm -o $@
 
 test: build/visual-pose-tests
 
-build/rigid-pose-tests: tests/rigid_pose_test.c src/platform/rigid_pose.c src/platform/rigid_pose.h
-	$(HOST_CC) -std=c11 -O2 $(WARN) -Isrc/platform -fsanitize=address,undefined $< src/platform/rigid_pose.c -o $@
+build/rigid-pose-tests: src/halflife/tests/rigid_pose_test.c src/halflife/platform/rigid_pose.c src/halflife/platform/rigid_pose.h
+	$(HOST_CC) -std=c11 -O2 $(WARN) -Isrc/halflife/platform -fsanitize=address,undefined $< src/halflife/platform/rigid_pose.c -o $@
 
 test: build/rigid-pose-tests
 
-build/world-list-tests: tests/world_list_test.c src/renderer/gpu/pocket_world_list.inc
+build/world-list-tests: src/halflife/tests/world_list_test.c src/halflife/renderer/gpu/pocket_world_list.inc
 	$(HOST_CC) -std=c11 -O2 $(WARN) -fsanitize=address,undefined $< -o $@
 
-build/effect-bounds-tests: tests/effect_bounds_test.c src/renderer/gpu/pocket_effect_bounds.inc
+build/effect-bounds-tests: src/halflife/tests/effect_bounds_test.c src/halflife/renderer/gpu/pocket_effect_bounds.inc
 	$(HOST_CC) -std=c11 -O2 $(WARN) -Wno-misleading-indentation -fsanitize=address,undefined $< -lm -o $@
 
 test: build/world-list-tests build/effect-bounds-tests
 
-build/water-mesh-tests: tests/water_mesh_test.c src/renderer/gpu/pocket_water_mesh.h src/renderer/gpu/pocket_water.h
-	$(HOST_CC) -std=gnu11 -O2 $(WARN) -Wno-misleading-indentation -Isrc/renderer/gpu -fsanitize=address,undefined,float-cast-overflow $< -lm -o $@
+build/water-mesh-tests: src/halflife/tests/water_mesh_test.c src/halflife/renderer/gpu/pocket_water_mesh.h src/halflife/renderer/gpu/pocket_water.h
+	$(HOST_CC) -std=gnu11 -O2 $(WARN) -Wno-misleading-indentation -Isrc/halflife/renderer/gpu -fsanitize=address,undefined,float-cast-overflow $< -lm -o $@
 
 test: build/water-mesh-tests
 
-build/view-cache-tests: tests/view_cache_test.c src/renderer/gpu/pocket_view_cache.h
-	$(HOST_CC) -std=c11 -O2 $(WARN) -Isrc/renderer/gpu -fsanitize=address,undefined $< -o $@
+build/view-cache-tests: src/halflife/tests/view_cache_test.c src/halflife/renderer/gpu/pocket_view_cache.h
+	$(HOST_CC) -std=c11 -O2 $(WARN) -Isrc/halflife/renderer/gpu -fsanitize=address,undefined $< -o $@
 
 test: build/view-cache-tests
 
-build/studio-color-tests: tests/studio_color_test.c src/renderer/gpu/pocket_studio_color.h
-	$(HOST_CC) -std=c11 -O2 $(WARN) -Isrc/renderer/gpu -fsanitize=address,undefined $< -o $@
+build/studio-color-tests: src/halflife/tests/studio_color_test.c src/halflife/renderer/gpu/pocket_studio_color.h
+	$(HOST_CC) -std=c11 -O2 $(WARN) -Isrc/halflife/renderer/gpu -fsanitize=address,undefined $< -o $@
 
-build/studio-pack-tests: tests/studio_pack_test.c src/renderer/gpu/pocket_studio_pack.h src/renderer/gpu/pocket_studio_lighting.h src/renderer/gpu/pocket_studio_dense.h src/renderer/gpu/pocket_studio_color.h
-	$(HOST_CC) -std=c11 -O2 $(WARN) -Isrc/renderer/gpu -fsanitize=address,undefined,float-cast-overflow $< -lm -o $@
+build/studio-pack-tests: src/halflife/tests/studio_pack_test.c src/halflife/renderer/gpu/pocket_studio_pack.h src/halflife/renderer/gpu/pocket_studio_lighting.h src/halflife/renderer/gpu/pocket_studio_dense.h src/halflife/renderer/gpu/pocket_studio_color.h
+	$(HOST_CC) -std=c11 -O2 $(WARN) -Isrc/halflife/renderer/gpu -fsanitize=address,undefined,float-cast-overflow $< -lm -o $@
 
-build/sound-cache-tests: tests/sound_cache_test.c src/xash/pocket_sound_cache.inc
+build/sound-cache-tests: src/halflife/tests/sound_cache_test.c src/halflife/xash/pocket_sound_cache.inc
 	$(HOST_CC) -std=c11 -O2 $(WARN) -fsanitize=address,undefined $< -o $@
 
-build/hw-audio-tests: tests/hw_audio_test.c src/xash/pocket_hw_audio.inc src/xash/pocket_hw_sentence.inc src/xash/hw_audio.h
+build/hw-audio-tests: src/halflife/tests/hw_audio_test.c src/halflife/xash/pocket_hw_audio.inc src/halflife/xash/pocket_hw_sentence.inc src/halflife/xash/hw_audio.h
 	$(HOST_CC) -std=c11 -O2 $(WARN) -I$(SDK)/include -fsanitize=address,undefined,float-cast-overflow $< -lm -o $@
 
-build/fog-tests: tests/fog_test.c src/renderer/gpu/pocket_fog.h
+build/fog-tests: src/halflife/tests/fog_test.c src/halflife/renderer/gpu/pocket_fog.h
 	@mkdir -p build
-	$(HOST_CC) -std=c11 -O2 $(WARN) -Isrc/renderer/gpu -fsanitize=address,undefined tests/fog_test.c -lm -o $@
+	$(HOST_CC) -std=c11 -O2 $(WARN) -Isrc/halflife/renderer/gpu -fsanitize=address,undefined src/halflife/tests/fog_test.c -lm -o $@
 
-build/fragment-tests: tests/fragment_test.c src/renderer/gpu/pocket_fragment.h src/renderer/gpu/pocket_fog.h
+build/fragment-tests: src/halflife/tests/fragment_test.c src/halflife/renderer/gpu/pocket_fragment.h src/halflife/renderer/gpu/pocket_fog.h
 	@mkdir -p build
-	$(HOST_CC) -std=c11 -O2 $(WARN) -Isrc/renderer/gpu -fsanitize=address,undefined tests/fragment_test.c -lm -o $@
+	$(HOST_CC) -std=c11 -O2 $(WARN) -Isrc/halflife/renderer/gpu -fsanitize=address,undefined src/halflife/tests/fragment_test.c -lm -o $@
 
 test: build/platform-tests build/zone-tests build/render-kernels-tests build/trig-cache-tests build/xash-audio-tests build/xash-performance-tests build/qsim-audio-stream-tests build/qsim-mixer-tests build/gpu-color-tests build/studio-scratch-tests build/topology-tests build/mesh-lod-tests build/water-phase-tests build/studio-color-tests build/studio-pack-tests build/sound-cache-tests build/hw-audio-tests build/fog-tests build/fragment-tests vfs-test
 	ASAN_OPTIONS=detect_leaks=0 ./build/platform-tests
@@ -235,7 +235,7 @@ test: build/platform-tests build/zone-tests build/render-kernels-tests build/tri
 	$(PYTHON) tools/test_sound_mix.py
 	ASAN_OPTIONS=detect_leaks=0 ./build/fog-tests
 	ASAN_OPTIONS=detect_leaks=0 ./build/fragment-tests
-	$(PYTHON) -m unittest discover -s tests -p 'test_*.py' -v
+	$(PYTHON) -m unittest discover -s src/halflife/tests -p 'test_*.py' -v
 
 build/qsim/qsim: tools/build_qsim.py tools/qsim_support.c
 	$(PYTHON) tools/build_qsim.py --source "$(QSIM_SOURCE)"
@@ -258,20 +258,20 @@ hlsdk-test: hlsdk $(QSIM)
 	$(MAKE) -f src/halflife/validation.mk build/halflife-hlsdk-test.elf
 	$(PYTHON) tools/simulate_hlsdk.py --qsim "$(QSIM)"
 
-HLSDK_CPPFLAGS := -Isrc/game -Ivendor/hlsdk/common -Ivendor/hlsdk/engine -Ivendor/hlsdk/cl_dll
-HLSDK_OBJECTS := $(OBJ)/src/game/modules.o $(OBJ)/tests/hlsdk_test.o \
+HLSDK_CPPFLAGS := -Isrc/halflife/game -Isrc/halflife/vendor/hlsdk/common -Isrc/halflife/vendor/hlsdk/engine -Isrc/halflife/vendor/hlsdk/cl_dll
+HLSDK_OBJECTS := $(OBJ)/src/halflife/game/modules.o $(OBJ)/src/halflife/tests/hlsdk_test.o \
 	$(OBJ)/hlsdk/server_exports.o $(OBJ)/hlsdk/client_exports.o \
-	$(OBJ)/sdk_init.o $(OBJ)/sdk_cxxabi.o $(OBJ)/src/platform/visual_pose.o $(OBJ)/src/platform/rigid_pose.o build/hlsdk/server.o build/hlsdk/client.o
+	$(OBJ)/sdk_init.o $(OBJ)/sdk_cxxabi.o $(OBJ)/src/halflife/platform/visual_pose.o $(OBJ)/src/halflife/platform/rigid_pose.o build/hlsdk/server.o build/hlsdk/client.o
 
-$(OBJ)/tests/hlsdk_test.o: tests/hlsdk_test.c $(IMPORTED) src/halflife/validation.mk
+$(OBJ)/src/halflife/tests/hlsdk_test.o: src/halflife/tests/hlsdk_test.c $(IMPORTED) src/halflife/validation.mk
 	@mkdir -p "$(@D)"
 	$(CROSS)gcc $(CPPFLAGS) $(HLSDK_CPPFLAGS) $(CFLAGS) -c $< -o $@
 
-$(OBJ)/src/game/modules.o: src/game/modules.c src/game/modules.h
+$(OBJ)/src/halflife/game/modules.o: src/halflife/game/modules.c src/halflife/game/modules.h
 	@mkdir -p "$(@D)"
 	$(CROSS)gcc $(CPPFLAGS) $(CFLAGS) -c $< -o $@
 
-$(OBJ)/hlsdk/%_exports.o: build/hlsdk/%_exports.c src/game/modules.h
+$(OBJ)/hlsdk/%_exports.o: build/hlsdk/%_exports.c src/halflife/game/modules.h
 	@mkdir -p "$(@D)"
 	$(CROSS)gcc $(CPPFLAGS) $(HLSDK_CPPFLAGS) $(CFLAGS) -c $< -o $@
 
@@ -311,7 +311,7 @@ gpu-package: gpu-sweep
 
 .PHONY: gpu-fragment-core gpu-fragment-rtl gpu-fragment-sweep gpu-fragment-package gpu-fragment-stage gpu-fragment-copy gpu-fragment-check
 .PHONY: core core-clean core-publish
-# New cores come from vendor/core-pin.json (pinned openfpgaCore + Half-Life
+# New cores come from src/halflife/vendor/core-pin.json (pinned openfpgaCore + Half-Life
 # profile + SDK kernel); FRAGMENT_PROJECT above stays the published core that
 # the current runtime/ pair and packages refer to.
 CORE_BUILD_DIR ?= build/halflife-core
@@ -390,10 +390,10 @@ VFS_WRAP := open close read write lseek dup stat fstat fsync mkdir unlink remove
 	chdir getcwd opendir readdir closedir fopen
 VFS_LDFLAGS := $(foreach name,$(VFS_WRAP),-Wl,--wrap=$(name))
 
-build/vfs-tests: tests/vfs_test.c src/fs/vfs.c src/fs/vfs.h src/fs/store.inc src/fs/crc_combine.h src/fs/archive_prefetch.inc vendor/xash3d/3rdparty/miniz/miniz.c
-	$(HOST_CC) -std=c11 -g -O1 $(WARN) -Isrc/fs -Ivendor/xash3d/3rdparty/miniz \
+build/vfs-tests: src/halflife/tests/vfs_test.c src/halflife/fs/vfs.c src/halflife/fs/vfs.h src/halflife/fs/store.inc src/halflife/fs/crc_combine.h src/halflife/fs/archive_prefetch.inc src/halflife/vendor/xash3d/3rdparty/miniz/miniz.c
+	$(HOST_CC) -std=c11 -g -O1 $(WARN) -Isrc/halflife/fs -Isrc/halflife/vendor/xash3d/3rdparty/miniz \
 		-DMINIZ_NO_ARCHIVE_APIS=1 -DMINIZ_NO_ZLIB_COMPATIBLE_NAMES=1 -fsanitize=address,undefined -fno-omit-frame-pointer \
-		tests/vfs_test.c src/fs/vfs.c vendor/xash3d/3rdparty/miniz/miniz.c $(VFS_LDFLAGS) -Wl,--wrap=malloc -Wl,--wrap=realloc -lm -o $@
+		src/halflife/tests/vfs_test.c src/halflife/fs/vfs.c src/halflife/vendor/xash3d/3rdparty/miniz/miniz.c $(VFS_LDFLAGS) -Wl,--wrap=malloc -Wl,--wrap=realloc -lm -o $@
 
 build/halflife.elf: game
 

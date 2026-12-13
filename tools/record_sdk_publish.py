@@ -56,7 +56,7 @@ def record_pinned(core, qualification, sources):
                'kernel': kernel, 'hardware_contract': int(hardware[1]),
                'runtime': pins, 'fpga_qualification': qualification,
                'sdk_files': files, 'physical_pocket_verified': False}
-    (ROOT / 'vendor/sdk-publish.json').write_text(json.dumps(receipt, indent=2) + '\n')
+    (ROOT / 'src/halflife/vendor/sdk-publish.json').write_text(json.dumps(receipt, indent=2) + '\n')
     verify_runtime()
     print(json.dumps({'runtime': pins, 'firmware_mif_sha256': receipt['firmware_mif_sha256']}, indent=2))
 
@@ -127,8 +127,8 @@ def record(core):
                'hardware_contract': int(hardware[1]),
                'runtime': pins, 'fpga_qualification': qualification,
                'sdk_files': files, 'physical_pocket_verified': False}
-    (ROOT / 'vendor/sdk-publish.json').write_text(json.dumps(receipt, indent=2) + '\n')
-    (ROOT / 'vendor/reference.json').write_text(json.dumps({
+    (ROOT / 'src/halflife/vendor/sdk-publish.json').write_text(json.dumps(receipt, indent=2) + '\n')
+    (ROOT / 'src/halflife/vendor/reference.json').write_text(json.dumps({
         'reference': str(core), 'build_system': receipt['build_system'],
         'files': files, 'runtime': pins,
         'qualification': 'Fresh Makefile build; physical Pocket testing still required'}, indent=2) + '\n')

@@ -65,8 +65,8 @@ def make_package(root=ROOT):
     for name in PINS:
         destination = f"{COMMON}/{name}" if name == "os.bin" else f"{CORE}/{name}"
         files[destination] = (root / "runtime/pocket" / name).read_bytes()
-    if (root / "vendor/sdk-publish.json").exists():
-        files["Verification/sdk-runtime.json"] = (root / "vendor/sdk-publish.json").read_bytes()
+    if (root / "src/halflife/vendor/sdk-publish.json").exists():
+        files["Verification/sdk-runtime.json"] = (root / "src/halflife/vendor/sdk-publish.json").read_bytes()
     with tempfile.TemporaryDirectory() as temp:
         source = Path(temp) / "probe"
         source.mkdir()
@@ -89,9 +89,10 @@ def make_package(root=ROOT):
     # Bundle corresponding platform source and the exact SDK used to build it.
     source_zip = io.BytesIO()
     with zipfile.ZipFile(source_zip, "w", zipfile.ZIP_DEFLATED) as archive:
-        paths = [root / "Makefile", root / "README.md", root / "NOTICE", root / "vendor/reference.json"]
-        for directory in ("src", "scripts", "tools", "tests", "dist", "LICENSES", "runtime"):
-            paths.extend(p for p in (root / directory).rglob("*") if p.is_file() and "__pycache__" not in p.parts)
+        paths = [root / "Makefile", root / "README.md", root / "NOTICE", root / "src/halflife/vendor/reference.json"]
+        for directory in ("src", "scripts", "tools", "dist", "LICENSES", "runtime"):
+            paths.extend(p for p in (root / directory).rglob("*") if p.is_file() and "__pycache__" not in p.parts
+                         and not p.is_relative_to(root / "src/halflife/vendor"))
         for path in sorted(paths):
             add_file(archive, path.relative_to(root).as_posix(), path.read_bytes())
     files["Source/halflife-platform-source.zip"] = source_zip.getvalue()

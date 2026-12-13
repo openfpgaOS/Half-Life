@@ -54,8 +54,8 @@ INSTALLED = {
     "pocket_mixer.h": "tools/qsim_mixer.h",
     "pocket_async_file.c": "tools/qsim_async_file.c",
     "qsim_os30.c": "tools/qsim_os30.c",
-    "pocket_fragment.h": "src/renderer/gpu/pocket_fragment.h",
-    "pocket_fog.h": "src/renderer/gpu/pocket_fog.h",
+    "pocket_fragment.h": "src/halflife/renderer/gpu/pocket_fragment.h",
+    "pocket_fog.h": "src/halflife/renderer/gpu/pocket_fog.h",
 }
 # Integrated behaviour that once came from patches here. A source without
 # them is an older qsim: refuse it instead of silently building less.
@@ -360,7 +360,7 @@ def main():
         raise SystemExit(result.stdout)
     if features["fast_textures"]:
         test_command = ["cc", "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-I" + str(out),
-                        str(ROOT / "tests/qsim_fast_texture_test.c"),
+                        str(ROOT / "src/halflife/tests/qsim_fast_texture_test.c"),
                         str(out / "build/qsim/gpu.o"), str(out / "build/qsim/lint.o"),
                         "-lm", "-o", str(out / "fast-texture-test")]
         subprocess.run(test_command, check=True)
@@ -369,7 +369,7 @@ def main():
         (out / "fast-texture-test.log").write_text(test.stdout)
     if args.core:
         test_command = ["cc", "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-I" + str(out),
-                        str(ROOT / "tests/qsim_core_profile_test.c"),
+                        str(ROOT / "src/halflife/tests/qsim_core_profile_test.c"),
                         str(out / "build/qsim/gpu.o"), str(out / "build/qsim/lint.o"),
                         "-lm", "-o", str(out / "core-profile-test")]
         subprocess.run(test_command, check=True)
@@ -412,8 +412,8 @@ def main():
         "geometry_fetch": features["geometry_fetch"],
         "indexed_fetch": features["indexed_fetch"],
         "fast_textures": features["fast_textures"],
-        "core_profile_test_sha256": sha((ROOT / "tests/qsim_core_profile_test.c").read_bytes()) if args.core else None,
-        "fast_texture_test_sha256": sha((ROOT / "tests/qsim_fast_texture_test.c").read_bytes()) if features["fast_textures"] else None,
+        "core_profile_test_sha256": sha((ROOT / "src/halflife/tests/qsim_core_profile_test.c").read_bytes()) if args.core else None,
+        "fast_texture_test_sha256": sha((ROOT / "src/halflife/tests/qsim_fast_texture_test.c").read_bytes()) if features["fast_textures"] else None,
         "build_command": command,
         "qsim_sha256": sha((out / "qsim").read_bytes()),
         "reference_behavior": "openfpgaCore/src/firmware/os/targets/pocket/video.c and os/kernel/syscall.c",

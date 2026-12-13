@@ -31,7 +31,7 @@ def run(out, name, qsim, elf, script, nv=None, frames=240, expect_fault=False, e
         shutil.copytree(nv, folder/'nv')
     else:
         (folder/'nv').mkdir()
-    command = [str(qsim), str(elf), '--app', str(ROOT/'tests/engine.app'),
+    command = [str(qsim), str(elf), '--app', str(ROOT/'src/halflife/tests/engine.app'),
                '--data-dir', str(data), '--nv-dir', str(folder/'nv'), '--out', str(folder/'run'),
                '--args', '-pocket-report 20 +host_framerate 0.1 +gl_pocket_profile 0 +exec pocket-chapter.cfg',
                '--clock-quantum', '20000', '--mem', 'strict', '--seed-mem', '197',
@@ -103,7 +103,7 @@ def main():
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
         groups = list(pool.map(test_model, [('immediate', args.qsim), ('delayed', args.delayed_qsim)]))
     assert user_hashes == {p.name: sha(p) for p in args.user_nv.iterdir() if p.is_file()}
-    sources = ['src/fs/vfs.c', 'src/fs/archive_prefetch.inc', 'tests/vfs_test.c',
+    sources = ['src/halflife/fs/vfs.c', 'src/halflife/fs/archive_prefetch.inc', 'src/halflife/tests/vfs_test.c',
                'tools/test_save_prefetch.py', 'tools/build_qsim.py', 'tools/qsim_cram_ownership.py']
     proof = dict(passed=True, elf_sha256=sha(elf), baseline_elf_sha256=sha(args.baseline),
                  baseline_reproduction=reproduced, runs=sum(groups, []), user_checkpoint=user_checkpoint,

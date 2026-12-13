@@ -23,23 +23,25 @@ def encoded(value):
 
 def source_archive(xash="xash"):
     files = {}
-    directories = ["src", "scripts", "tools", "tests", "dist", "LICENSES", "runtime", "vendor/hlsdk", "vendor/dlmalloc"]
-    directories += ["vendor/xash3d/" + d for d in ("engine", "common", "public", "ref", "filesystem", "pm_shared",
+    directories = ["src", "scripts", "tools", "dist", "LICENSES", "runtime", "src/halflife/vendor/hlsdk", "src/halflife/vendor/dlmalloc"]
+    directories += ["src/halflife/vendor/xash3d/" + d for d in ("engine", "common", "public", "ref", "filesystem", "pm_shared",
                     "3rdparty/library_suffix", "3rdparty/mainui", "3rdparty/miniz", "3rdparty/MultiEmulator",
                     "3rdparty/bzip2", "3rdparty/mpg123", "3rdparty/extras")]
     for directory in directories:
         for p in (ROOT / directory).rglob("*"):
+            if directory == "src" and p.is_relative_to(ROOT / "src/halflife/vendor"):
+                continue  # vendor checkouts: only the parts listed above
             if p.is_file() and not p.is_symlink() and not any(part in {".git", "__pycache__"} for part in p.parts):
                 files[p.relative_to(ROOT).as_posix()] = p.read_bytes()
-    for name in ("Makefile", "README.md", "NOTICE", "vendor/reference.json"):
+    for name in ("Makefile", "README.md", "NOTICE", "src/halflife/vendor/reference.json"):
         files[name] = (ROOT / name).read_bytes()
-    if (ROOT / "vendor/sdk-publish.json").exists():
-        files["vendor/sdk-publish.json"] = (ROOT / "vendor/sdk-publish.json").read_bytes()
-    for p in (ROOT / "vendor/xash3d").iterdir():
+    if (ROOT / "src/halflife/vendor/sdk-publish.json").exists():
+        files["src/halflife/vendor/sdk-publish.json"] = (ROOT / "src/halflife/vendor/sdk-publish.json").read_bytes()
+    for p in (ROOT / "src/halflife/vendor/xash3d").iterdir():
         if p.is_file() and p.name != ".git":
             files[p.relative_to(ROOT).as_posix()] = p.read_bytes()
     for name in ("hlsdk", "hlsdk/freevgui", "xash3d"):
-        files[f"vendor/{name}/.pocket-source.json"] = encoded(repository_info(ROOT / "vendor" / name))
+        files[f"src/halflife/vendor/{name}/.pocket-source.json"] = encoded(repository_info(ROOT / "src/halflife/vendor" / name))
     for name in ("hlsdk", xash):
         files[f"BuildEvidence/{name}.json"] = (ROOT / f"build/{name}/build.json").read_bytes()
     data = io.BytesIO()
@@ -91,15 +93,15 @@ def main():
         if hashlib.sha256(contents).hexdigest() != expected:
             raise ValueError(f"runtime hash mismatch: {name}")
         files[f"{COMMON if name == 'os.bin' else CORE}/{name}"] = contents
-    if (ROOT / "vendor/sdk-publish.json").exists():
-        files["Verification/sdk-runtime.json"] = (ROOT / "vendor/sdk-publish.json").read_bytes()
+    if (ROOT / "src/halflife/vendor/sdk-publish.json").exists():
+        files["Verification/sdk-runtime.json"] = (ROOT / "src/halflife/vendor/sdk-publish.json").read_bytes()
     if args.fragment_core:
         project=args.fragment_core.resolve()
         qualification=json.loads((project/"qualification.json").read_text())
         staged=json.loads((project/"source-receipt.json").read_text())
         if not qualification.get("passed") or not qualification.get("timing_met"):
             raise ValueError("fragment FPGA has not passed fit/timing qualification")
-        published_path = ROOT / "vendor/sdk-publish.json"
+        published_path = ROOT / "src/halflife/vendor/sdk-publish.json"
         if published_path.exists():
             published = json.loads(published_path.read_text())
             if (published["runtime"]["os30.rbf_r"] != qualification["bitstream_sha256"] or

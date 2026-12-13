@@ -51,16 +51,16 @@ wire [12:0] normalized=hlp_blend_finish(product,green,mode);
 assign color=mode==0?product[11:6]:normalized[11:6];
 endmodule
 """)
-    driver=ROOT/"tests/fragment_math_rtl.cpp"
+    driver=ROOT/"src/halflife/tests/fragment_math_rtl.cpp"
     command=["verilator","--cc","--exe","--build","-j","4","-Wno-fatal",
              "--top-module","fragment_math","--Mdir",str(output/"obj"),
-             "-CFLAGS","-O2 -I"+str(ROOT/"src/renderer/gpu"),str(source),str(driver)]
+             "-CFLAGS","-O2 -I"+str(ROOT/"src/halflife/renderer/gpu"),str(source),str(driver)]
     with (output/"build.log").open("w") as log:
         subprocess.run(command,stdout=log,stderr=subprocess.STDOUT,check=True)
     result=subprocess.run([str(output/"obj/Vfragment_math")],capture_output=True,text=True,check=True)
     (output/"run.log").write_text(result.stdout+result.stderr)
     pins={str(p):hashlib.sha256(p.read_bytes()).hexdigest() for p in
-          (header,driver,source,ROOT/"src/renderer/gpu/pocket_fragment.h")}
+          (header,driver,source,ROOT/"src/halflife/renderer/gpu/pocket_fragment.h")}
     (output/"verification.json").write_text(json.dumps(dict(passed=True,source_sha256=pins,
         command=command,result=result.stdout.strip()),indent=2)+"\n")
     print(result.stdout,end="")

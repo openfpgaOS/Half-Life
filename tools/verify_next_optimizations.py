@@ -97,8 +97,9 @@ def main():
     for name in ('Makefile','src/sdk/sdk.mk'):
         assert (ROOT/name).read_bytes()==(ROOT.parent/'openfpgaSDK'/name).read_bytes();sdk[name]=sha(ROOT/name)
     files=[ROOT/'README.md',ROOT/'dist/halflife/Cores/thinkelastic.halflife/core.json']
-    for folder in ('src/platform','src/xash','src/fs','src/renderer/gpu','src/halflife','tools','tests'):
-        files += [p for p in (ROOT/folder).rglob('*') if p.is_file() and '__pycache__' not in p.parts]
+    for folder in ('src/halflife/platform','src/halflife/xash','src/halflife/fs','src/halflife/renderer/gpu','src/halflife','tools','src/halflife/tests'):
+        files += [p for p in (ROOT/folder).rglob('*') if p.is_file() and '__pycache__' not in p.parts
+            and not p.is_relative_to(ROOT / 'src/halflife/vendor')]
     report=dict(passed=True,version='0.4.15-dev',elf_sha256=elf_hash,
         baseline_elf_sha256=baseline['elf_sha256'],qsim_sha256=current['qsim_sha256'],
         source_sha256={str(p.relative_to(ROOT)):sha(p) for p in files},input_sha256=inputs,

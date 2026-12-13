@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Stage the Half-Life FPGA core from one pinned openfpgaCore source.
 
-vendor/core-pin.json names everything a fit consumes:
+src/halflife/vendor/core-pin.json names everything a fit consumes:
   * an openfpgaCore commit, exported with `git archive` (read-only),
   * optionally a profile patch ("patch" entry) for a commit that predates a
     needed core change; none since openfpgaCore 0.9.7, whose standard os30
@@ -25,7 +25,7 @@ import subprocess
 import tarfile
 
 ROOT = Path(__file__).resolve().parents[1]
-PIN = ROOT / "vendor/core-pin.json"
+PIN = ROOT / "src/halflife/vendor/core-pin.json"
 TARGET = "src/fpga/targets/pocket"
 # Order-only prerequisites of the core Makefile's CPU rule. git archive omits
 # submodule contents; the netlist is staged, so sbt never runs.
@@ -134,7 +134,7 @@ def verify_project(project, pin_path=PIN):
     project = Path(project)
     receipt = json.loads((project / "source-receipt.json").read_text())
     if receipt.get("pin_sha256") != sha(pin_path):
-        raise ValueError("vendor/core-pin.json changed; stage a new CORE_BUILD")
+        raise ValueError("src/halflife/vendor/core-pin.json changed; stage a new CORE_BUILD")
     for name, digest in receipt["source_sha256"].items():
         if sha(project / name) != digest:
             raise ValueError("Staged input changed: " + name)
