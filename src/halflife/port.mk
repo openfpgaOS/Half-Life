@@ -4,8 +4,10 @@ RENDERER ?= gpu
 ifeq ($(filter $(RENDERER),gpu soft),)
 $(error RENDERER must be gpu or soft)
 endif
-PACKAGE_TARGET := $(if $(filter gpu,$(RENDERER)),gpu-fragment-package,package)
-PACKAGE_ZIP := build/halflife$(if $(filter gpu,$(RENDERER)),-fragment)-pocket.zip
+# The GPU release is the plain GPU package on the SDK runtime; the fragment-core
+# packages (gpu-fragment-*) stay available but are not on the release path.
+PACKAGE_TARGET := $(if $(filter gpu,$(RENDERER)),gpu-package,package)
+PACKAGE_ZIP := build/halflife$(if $(filter gpu,$(RENDERER)),-gpu)-pocket.zip
 PYTHON ?= python3
 JOBS ?= 4
 GAME_DATA ?= $(ROOT)/build/game-data

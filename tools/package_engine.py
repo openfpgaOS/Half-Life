@@ -80,6 +80,17 @@ def main():
     simulator_path=ROOT / f"build/{simulator}/qsim"
     if receipt.get("qsim_sha256") != hashlib.sha256(simulator_path.read_bytes()).hexdigest():
         raise ValueError("gameplay verification used a different GPU simulator/profile; rerun the matching sweep")
+    shipped_core = None
+    if gpu and not args.fragment_core:
+        # The plain GPU package runs on the SDK runtime's os30: the gameplay
+        # model and the RTL tests must be of exactly that core and profile.
+        shipped = json.loads((ROOT / "src/halflife/vendor/sdk-runtime.json").read_text())["core"]
+        model = json.loads((ROOT / f"build/{simulator}/source-receipt.json").read_text())
+        shipped_core = Path(model.get("core_project") or "/nonexistent")
+        staged = shipped_core / "hlp-profile.json"
+        staged = json.loads(staged.read_text()) if staged.is_file() else {}
+        if staged.get("commit") != shipped["commit"] or staged.get("profile") != shipped["profile"]:
+            raise ValueError(f"build/{simulator} does not model the SDK runtime's os30; run make -C src/halflife gpu-qualify")
     files = {p.relative_to(ROOT / "dist/halflife").as_posix(): p.read_bytes()
              for p in (ROOT / "dist/halflife").rglob("*") if p.is_file()}
     instance = json.loads(files["Assets/halflife/thinkelastic.halflife/halflife.json"])
@@ -157,9 +168,11 @@ def main():
         if path.exists():
             report = json.loads(path.read_text())
             if gpu and name.endswith("-rtl"):
-                if not report.get("passed") or any(hashlib.sha256(Path(p).read_bytes()).hexdigest()!=h
+                if not report.get("passed") or any(not Path(p).is_file() or hashlib.sha256(Path(p).read_bytes()).hexdigest()!=h
                     for p,h in report.get("source_sha256",{}).items()):
                     raise ValueError("rerun the native triangle and geometry RTL tests before packaging")
+                if shipped_core is not None and str(shipped_core / "hlp-profile.json") not in report["source_sha256"]:
+                    raise ValueError(f"{name} did not test the SDK runtime's os30 profile; run make -C src/halflife gpu-rtl")
                 if args.fragment_core and name=="gpu-alpha-rtl":
                     parts=["src/fpga/common/os30/gpu_core.v","src/fpga/common/os30/gpu_tex_cache.v",
                            "src/fpga/common/os30/gpu_color_depth_cache.sv",

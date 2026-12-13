@@ -94,7 +94,8 @@ test: elf
 # Extra development commands remain app-owned; the SDK root stays unmodified.
 PORT_TARGETS := prepare-data boot-test doctor diagnostic simulate fetch bootstrap \
 	game game-test game-sweep engine-test hlsdk hlsdk-test xash mixer-test vfs-test \
-	gpu gpu-sweep gpu-package gpu-fragment-rtl gpu-fragment-sweep \
+	gpu gpu-sweep gpu-package gpu-model gpu-rtl gpu-qualify sdk-core \
+	gpu-fragment-rtl gpu-fragment-sweep \
 	gpu-fragment-package gpu-fragment-stage gpu-fragment-copy gpu-fragment-check platform-package
 $(PORT_TARGETS):
 	+$(MAKE) -C "$(ROOT)" -f src/halflife/validation.mk $@
