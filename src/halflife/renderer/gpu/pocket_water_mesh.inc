@@ -70,7 +70,7 @@ void HLP_GL_WaterMesh(const glpoly2_t *chain,float scale,float eye,int reverse,i
                         ofgl_va_color=(ofgl_array_t){hlp_immediate[0].color,4,sizeof(hlp_gl_vertex),1};
                         for(int u=0;u<2;u++)
                             ofgl_va_texcoord_tmu[u]=(ofgl_array_t){(const uint8_t *)hlp_immediate[0].uv[u],2,sizeof(hlp_gl_vertex),1};
-                        if(ofgl_begin3d(&hlp_water_tex,&hlp_water_tw,&hlp_water_th)){hlp_water_open=1;hlp_raw_defer=1;}
+                        if(ofgl_begin3d(&hlp_water_tex,&hlp_water_tw,&hlp_water_th, 1)){hlp_water_open=1;hlp_raw_defer=1;}
                         ofgl_va_vertex=oldv;ofgl_va_color=oldc;
                         memcpy(ofgl_va_texcoord_tmu,olduv,sizeof(olduv));
                     }

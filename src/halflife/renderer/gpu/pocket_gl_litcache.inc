@@ -196,7 +196,7 @@ int HLP_GL_DrawLitSurface(const glpoly2_t *p,unsigned light_id,int twice)
     hlp_world_flush();
     /* PVS texture chains include surfaces outside the view. Do not spend the
      * bounded cache on those before the later world draw rejects them. */
-    if(ofgl_obj_dirty){const ofq2_texture_t *t;float w,h;if(!ofgl_begin3d(&t,&w,&h))return 0;}
+    if(ofgl_obj_dirty){const ofq2_texture_t *t;float w,h;if(!ofgl_begin3d(&t,&w,&h, 1))return 0;}
     ofgl_world_prepare();
     float lo[3],hi[3],center[3],extent[3],minz,maxz;
     memcpy(lo,p->verts[0],sizeof lo);memcpy(hi,lo,sizeof hi);

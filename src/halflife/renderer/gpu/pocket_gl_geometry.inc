@@ -551,7 +551,7 @@ int HLP_GL_DrawStudio(const short *commands,unsigned vertices,unsigned elements,
      * arrays. A previous UI/world draw may have left a NULL array pointer;
      * testing that stale pointer dropped the entire mesh depending on draw
      * order. Restore the caller's state on every exit. */
-    if(!ofgl_begin3d(&tex,&tw,&th)){
+    if(!ofgl_begin3d(&tex,&tw,&th, 0)){
         ofgl_va_vertex=saved;hlp_topology_pinned=0;return 0;
     }
     int replace=ofgl_tex2d_enabled&&ofgl_texenv_mode(0)==GL_REPLACE;

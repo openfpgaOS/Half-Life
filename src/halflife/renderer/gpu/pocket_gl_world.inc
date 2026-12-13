@@ -63,20 +63,24 @@ static void hlp_world_flush_pending(void)
          * blocks, ordinary) instead of switching wherever the chain mixes
          * them; faces keep their order within a kind. */
         static const uint8_t kind[4]={4,3,2,0},rank[8]={3,4,2,1,0,4,4,4};
-        unsigned n=0,last=0,mixed=0;
-        for(unsigned i=0;i<count;i++){
+        /* Copy the already ordered prefix while checking for a change of
+         * order. Keep the queue intact for the uncommon regrouping case. */
+        unsigned i=0,last=0;
+        for(;i<count;i++){
             const unsigned r=rank[hlp_world_lit[i].on&7u];
-            mixed|=r<last;last=r;
+            if(r<last)break;
+            last=r;lit[i]=hlp_world_lit[i];
         }
-        if(mixed){
-            for(unsigned k=0;k<4;k++)for(unsigned i=0;i<count;i++)
-                if(hlp_world_lit[i].on==kind[k]){order[n]=hlp_world_polys[i];lit[n++]=hlp_world_lit[i];}
+        if(i<count){
+            unsigned n=0;
+            for(unsigned k=0;k<4;k++)for(unsigned j=0;j<count;j++)
+                if(hlp_world_lit[j].on==kind[k]){order[n]=hlp_world_polys[j];lit[n++]=hlp_world_lit[j];}
+            if(n==count)polys=order;
+            else for(unsigned j=0;j<count;j++)lit[j]=hlp_world_lit[j]; /* unknown shift: original order */
         }
-        /* Per record: a constant-size copy/clear compiles to a few word
-         * moves; the variable-size library calls cost more than the data. */
-        if(n==count)polys=order;
-        else for(unsigned i=0;i<count;i++)memcpy(&lit[i],&hlp_world_lit[i],sizeof lit[0]); /* already one run per kind (or a shift this list does not know): as queued */
-        for(unsigned i=0;i<count;i++)memset(&hlp_world_lit[i],0,sizeof lit[0]);
+        /* Ordinary faces read only on. WorldLit fills the other fields
+         * before enabling the slot for a subsequent lit face. */
+        for(unsigned j=0;j<count;j++)hlp_world_lit[j].on=0;
         hlp_world_lit_n=0;hlp_world_lit_draw=lit;
     }
     ofgl_array_t old=ofgl_va_vertex;
@@ -366,7 +370,7 @@ static __attribute__((noinline)) void hlp_lm_batch_check(unsigned batch)
     hlp_lm_base=base;hlp_lm_cvar=hlp_light_cv?(int)hlp_light_cv->value:0;
     if(!hlp_lm_usable())hlp_lm_check=1;
     else if(ofgl_blend_on||hlp_alpha_test||!ofgl_depth_test||!ofgl_depth_mask||hlp_depth_func!=GL_LEQUAL||
-       hlp_light_active||!ofgl_tex2d_enabled||hlp_cpu_state_required())hlp_lm_check=4;
+       hlp_light_active||!ofgl_tex2d_enabled||hlp_cpu_state_required(base))hlp_lm_check=4;
     /* The unit fetches its luxels from the fetch domain of the draw: the
      * base texture has to be in the fast tier already, where the atlas is.
      * (A texture's GPU handle is made by its first draw, which is two-pass.) */

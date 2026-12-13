@@ -331,7 +331,9 @@ int HLP_GL_StudioRigBegin(const void *owner,const void *skeleton,unsigned frame,
             if(c==3)v=v*(1.0f/16384.0f)+world[r][3];
             value[r*4+c]=v;
         }
-        for(unsigned i=0;i<12;i++)ok&=(ofgl_finite(value[i])!=0)&!(fabsf(value[i])>2147483520.0f);
+        /* An ordered comparison also rejects NaNs and infinities. Keep
+         * the largest float below +2^31 as the limit for both signs. */
+        for(unsigned i=0;i<12;i++)ok&=fabsf(value[i])<=2147483520.0f;
         if(!ok){
             if(slot>first_slot)OFQ2_CacheClean(hlp_pose_words[first_slot],(slot-first_slot)*128);
             HLP_SKIN_REJECT(4);

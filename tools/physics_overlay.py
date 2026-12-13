@@ -7,7 +7,41 @@ def replace_once(text, before, after):
     return text.replace(before, after)
 
 
+def step_water(text):
+    # An idle, grounded stepper has already tested the identical dry point.
+    # Movement, water, force_retouch, or an actual game callback still need
+    # the live transition query (including changes to other water brushes).
+    start = text.index('static qboolean SV_RunThink(')
+    end = text.index('\n}', start) + 2
+    run = replace_once(text[start:end], 'SV_RunThink( edict_t *ent )',
+                       'HLP_ContinueAfterThink( edict_t *ent, qboolean continue_idle )')
+    run = replace_once(run, 'return true;', 'return continue_idle;')
+    text = text[:start] + run + """
+static qboolean SV_RunThink( edict_t *ent )
+{
+\treturn HLP_ContinueAfterThink( ent, true );
+}""" + text[end:]
+
+    start = text.index('static void SV_Physics_Step(')
+    end = text.index('\n}', start) + 2
+    step = replace_once(text[start:end], '\tqboolean\tinwater;',
+                        '\tqboolean\tinwater, recheck_idle = true;')
+    step = replace_once(step, """\t\t}
+\t}
+
+\tif( !SV_RunThink( ent )) return;
+\tSV_CheckWaterTransition( ent );""", """\t\t}
+\t\telse if( wasonground && ent->v.waterlevel == 0 )
+\t\t\trecheck_idle = false;
+\t}
+
+\tif( !HLP_ContinueAfterThink( ent, recheck_idle )) return;
+\tSV_CheckWaterTransition( ent );""")
+    return text[:start] + step + text[end:]
+
+
 def physics_loop(text):
+    text = step_water(text)
     # SV_EdictNum already establishes the array bounds. Rechecking an address
     # derived from that index makes the RV32 compiler divide by sizeof(edict).
     # Reload the live pool/count after callbacks, exactly as the original loop.

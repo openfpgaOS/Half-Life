@@ -1250,11 +1250,11 @@ OF_FASTTEXT OFQ2_SetTriState(const ofq2_tri_state_t *st)
 	 * memcmp) so the struct's interior padding can't force a spurious
 	 * per-triangle re-emit regardless of caller zero-init discipline. */
 	if (ofq2_tristate_valid && !ofq2_tristate_dirty &&
+		ofq2_tristate_cur.tex_addr == st->tex_addr && /* usually changes between batches */
 		ofq2_tristate_cur.attr_q29 == st->attr_q29 &&
 		ofq2_tristate_cur.fb_base == st->fb_base &&
 		ofq2_tristate_cur.fb_major_step == st->fb_major_step &&
 		ofq2_tristate_cur.fb_minor_step == st->fb_minor_step &&
-		ofq2_tristate_cur.tex_addr == st->tex_addr &&
 		ofq2_tristate_cur.tex_width == st->tex_width &&
 		ofq2_tristate_cur.tex_w_mask == st->tex_w_mask &&
 		ofq2_tristate_cur.tex_h_mask == st->tex_h_mask &&

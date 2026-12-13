@@ -36,9 +36,8 @@ static int hlp_alpha_discard(const ofgl_cvert_t *a,const ofgl_cvert_t *b,const o
 static int hlp_batch_cpu_reason;
 /* GL state is fixed throughout a buffered draw. Only interpolated alpha
  * varies between its triangles; validate the remaining state once. */
-OF_FASTTEXT static int hlp_cpu_state_required(void)
+OF_FASTTEXT static int hlp_cpu_state_required(const ofgl_tex_t *t)
 {
-    ofgl_tex_t *t=hlp_bound_image();
     if(!ofgl_supports(OFQ2_CAP_VERT_TRI_RGB)||(hlp_gpu_cv&&!hlp_gpu_cv->value))return 1;
     if(hlp_color_mask!=65535)return 10;
     if(hlp_fog_on&&!hlp_fragment_fog_supported())return 2;
@@ -232,7 +231,7 @@ static int hlp_cpu_triangle(const ofgl_cvert_t *a,const ofgl_cvert_t *b,const of
     if(hlp_light_active){
         hlp_light_finish();hlp_light_blocked=1;
         /* The scratch pass changes the effective depth/blend state. */
-        hlp_batch_cpu_reason=hlp_cpu_state_required();
+        hlp_batch_cpu_reason=hlp_cpu_state_required(hlp_bound_image());
     }
     (void)ofgl_fb(); /* acquire and submit deferred clears before the CPU fence */
     if(ofgl_gpu_pending){OFQ2_Finish();ofgl_gpu_pending=0;}

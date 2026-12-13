@@ -213,7 +213,7 @@ static void hlp_gl_emit(unsigned n)
             ofgl_va_texcoord_tmu[u]=(ofgl_array_t){(const uint8_t *)hlp_immediate[0].uv[u],2,sizeof(hlp_gl_vertex),1};
         int ok=1;
         if(!hlp_water_open){
-            ok=ofgl_begin3d(&hlp_water_tex,&hlp_water_tw,&hlp_water_th);
+            ok=ofgl_begin3d(&hlp_water_tex,&hlp_water_tw,&hlp_water_th, 1);
             if(ok){hlp_water_open=1;hlp_raw_defer=1;}
         }
         if(ok){
@@ -237,7 +237,7 @@ static void hlp_gl_emit(unsigned n)
         ofgl_va_texcoord_tmu[u]=(ofgl_array_t){(const uint8_t *)hlp_immediate[0].uv[u],2,sizeof(hlp_gl_vertex),1};
     const ofq2_texture_t *tex;
     float tw,th;
-    if(ofgl_begin3d(&tex,&tw,&th)) {
+    if(ofgl_begin3d(&tex,&tw,&th, 1)) {
         if(!(n>32?hlp_gl_effect_batches(tw,th):hlp_gl_raw_batch(tw,th,NULL,NULL,0,hlp_effect_ready?hlp_effect_range:NULL))) {
         #define HLP_TRI(a,b,c) do { if(hlp_immediate_2d) hlp_gl_2d_triangle(a,b,c,tw,th); else ofgl_tri3d(a,b,c,tw,th); } while(0)
         switch(hlp_immediate_mode) {
@@ -360,7 +360,7 @@ int HLP_GL_WaterPoly(const float *v,unsigned n)
         ofgl_va_texcoord_tmu[u]=(ofgl_array_t){(const uint8_t *)hlp_immediate[0].uv[u],2,sizeof(hlp_gl_vertex),1};
     int ok=1;
     if(!hlp_water_open){
-        ok=ofgl_begin3d(&hlp_water_tex,&hlp_water_tw,&hlp_water_th);
+        ok=ofgl_begin3d(&hlp_water_tex,&hlp_water_tw,&hlp_water_th, 1);
         if(ok){hlp_water_open=1;hlp_raw_defer=1;}
     }
     if(ok){

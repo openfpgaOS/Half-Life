@@ -41,7 +41,7 @@ static void hlp_cluster_draw(unsigned index,uint clipflags)
             r_stats.c_world_leafs++;return;
         }
         int side=PlaneDiff(tr.modelorg,node->plane)>=0.0f?0:1;
-        hlp_cluster_draw(c->children[side],clipflags);
+        if(c->children[side]!=HLP_CLUSTER_NONE)hlp_cluster_draw(c->children[side],clipflags);
         int first=node_firstsurface(node,WORLDMODEL),count=node_numsurfaces(node,WORLDMODEL);
         for(int i=first;i<first+count;i++){
             msurface_t *surf=&WORLDMODEL->surfaces[i];

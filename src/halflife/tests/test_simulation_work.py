@@ -97,6 +97,101 @@ int main(void){
 '''
         native(code)
 
+    def test_idle_step_water(self):
+        server = ROOT / 'src/halflife/vendor/xash3d/engine/server'
+        source = (server / 'sv_phys.c').read_text()
+        changed = physics_overlay.physics_loop(source)
+        code = r'''
+#include <assert.h>
+#include <stdbool.h>
+#include <math.h>
+#include <string.h>
+#include <stdio.h>
+typedef int qboolean;
+typedef float vec3_t[3];
+enum {FL_ONGROUND=1,FL_FLOAT=2,FL_FLY=4,FL_SWIM=8,FL_MONSTERCLIP=16,FL_KILLME=32};
+enum {CONTENTS_EMPTY=-1,CONTENTS_WATER=-3,CONTENTS_CURRENT_0=-9,CONTENTS_CURRENT_DOWN=-14,CONTENTS_TRANSLUCENT=-15};
+typedef struct edict_s {
+ int free;
+ struct {
+  int flags,groupinfo,waterlevel,watertype,skin,health;
+  float friction;
+  vec3_t velocity,basevelocity,origin,mins,maxs,absmin,absmax,view_ofs;
+  struct edict_s *groundentity;
+ } v;
+} edict_t;
+typedef struct {int startsolid;float fraction;edict_t *ent;} trace_t;
+static struct {float frametime;double time;} sv={0.04f,1};
+static struct {int groupmask;} svs;
+static struct {int force_retouch;} globals;
+static struct {typeof(globals) *globals;} svgame={&globals};
+static struct {float value;} sv_friction={1},sv_stopspeed={3};
+static vec3_t current_table[6]={{1,0,0}};
+static int wet,think,sounds,queries,calls;
+#define GAME_EXPORT
+#define FBitSet(x,y) ((x)&(y))
+#define SetBits(x,y) ((x)|=(y))
+#define VectorIsNull(x) (!(x)[0]&&!(x)[1]&&!(x)[2])
+#define VectorMA(a,b,c,d) do{for(int j=0;j<3;j++)(d)[j]=(a)[j]+(b)*(c)[j];}while(0)
+#define VectorAdd(a,b,c) VectorMA(a,1,b,c)
+#define VectorSubtract(a,b,c) VectorMA(a,-1,b,c)
+#define SV_CheckVelocity(e) ((void)0)
+#define SV_WaterMove(e) ((void)0)
+#define SV_CheckMover(e) 0
+#define SV_Submerged(e) 0
+#define SV_CheckBottom(e,f) 0
+#define SV_AddGravity(e) ((e)->v.velocity[2]-=1)
+#define SV_FlyMove(...) ((void)0)
+#define SV_Move(...) ((trace_t){1,0,NULL})
+#define SV_IsValidEdict(e) 1
+#define SV_LinkEdict(...) (wet=!wet)
+#define SV_Impact(...) (wet=!wet)
+#define SV_FreeEdict(e) ((e)->free=1)
+#define SoundList_GetRandom(x) "sound"
+#define SV_StartSound(...) (sounds++)
+static int SV_TruePointContents(const vec3_t p){
+ queries++;return !wet?CONTENTS_EMPTY:wet==2?CONTENTS_CURRENT_0:CONTENTS_WATER;
+}
+static int SV_TryThink(edict_t *e,float step,double time){
+ calls++;if(!think)return 0;
+ wet=!wet;e->v.groupinfo++;e->v.velocity[2]=8;
+ if(think==2)e->v.flags|=FL_KILLME;
+ if(think==3)e->free=1;
+ return 1;
+}
+'''
+        code += function((server / 'sv_world.c').read_text(), 'int GAME_EXPORT SV_PointContents(') + '\n'
+        for sig in ('static qboolean SV_CheckWater(', 'static void SV_CheckWaterTransition('):
+            code += function(source, sig) + '\n'
+        code += function(source, 'static qboolean SV_RunThink(') + '\n'
+        code += function(changed, 'static qboolean HLP_ContinueAfterThink(') + '\n'
+        for name, text in (('reference', source), ('optimized', changed)):
+            code += function(text, 'static void SV_Physics_Step(').replace('SV_Physics_Step', name) + '\n'
+        native(code + r'''
+int main(void){
+ unsigned saved=0,total=0;
+ for(int flags=0;flags<64;flags++)
+ for(int move=0;move<3;move++)
+ for(int t=0;t<4;t++)
+ for(int w=0;w<3;w++)
+ for(int force=0;force<2;force++){
+  edict_t a={0};a.v.flags=flags;a.v.absmax[2]=12;a.v.groupinfo=23;
+  a.v.velocity[0]=move==1;a.v.basevelocity[0]=move==2;
+  edict_t b=a;
+  globals.force_retouch=force;think=t;wet=w;calls=sounds=queries=svs.groupmask=0;
+  reference(&a);
+  int q=queries,c=calls,s=sounds,g=svs.groupmask,v=wet;
+  wet=w;calls=sounds=queries=svs.groupmask=0;
+  optimized(&b);
+  assert(!memcmp(&a,&b,sizeof a)&&v==wet&&c==calls&&s==sounds&&g==svs.groupmask);
+  int skip=(flags&FL_ONGROUND)&&!(flags&FL_KILLME)&&!move&&!t&&!w&&!force;
+  assert(q-queries==skip);saved+=skip;total++;
+ }
+ assert(saved>0);
+ printf("Step water: %u combinations, %u idle duplicate queries avoided\n",total,saved);
+}
+''')
+
     def test_live_physics_iteration(self):
         source = (ROOT / 'src/halflife/vendor/xash3d/engine/server/sv_phys.c').read_text()
         changed = physics_overlay.physics_loop(source)

@@ -80,7 +80,8 @@ static int HLP_WorldListBegin(void)
 }
 static void HLP_WorldListEnd(void)
 {
-    if(hlp_decal_faces.state==1)hlp_decal_faces.state=0; /* Xash's walk chained the faces */
+    if(hlp_world_recording)HLP_DecalFacesDone(); /* recursive fallback, no VBO */
+    else if(hlp_decal_faces.state==1)hlp_decal_faces.state=0;
     if(hlp_world_recording)hlp_world_list_valid=!hlp_world_overflow;
     hlp_world_recording=0;
 }

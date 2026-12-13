@@ -1021,6 +1021,12 @@ static void R_StudioDrawModelInternalImpl( cl_entity_t *e, int flags )
             ("\tgEngfuncs.Cvar_RegisterVariable( &r_lighting_extended );",
              "\tgEngfuncs.Cvar_RegisterVariable( &r_lighting_extended );\n"
              "\t{ extern convar_t r_pocket_flash_unlit; gEngfuncs.Cvar_RegisterVariable( &r_pocket_flash_unlit ); }")])
+        # Static transforms matter only for the final frustum test. Avoid the
+        # six origin/angle comparisons on back faces and fully inside nodes.
+        overlay.patch("ref/gl/gl_cull.c", [
+            ("\t// only static ents can be culled by frustum\n\tif( !R_StaticEntity( e ))\n\t\tfrustum = NULL;\n\n", ""),
+            ("if( frustum && clipflags && GL_FrustumCullBox(",
+             "if( frustum && clipflags && R_StaticEntity( e ) && GL_FrustumCullBox(")])
         overlay.patch("ref/gl/gl_rsurf.c", [
             # One face's light, not a whole page: a face has at most 33x33 samples
             # (MAX_SURFACE_EXTENTS) unless a map asks for denser ones.
@@ -1103,6 +1109,10 @@ static void R_StudioDrawModelInternalImpl( cl_entity_t *e, int flags )
              '\t\tmleaf_t *pleaf = (mleaf_t *)node;\n        HLP_WorldRecord(pleaf,1);\n\t\tmsurface_t **mark'),
             ('\t\tif( surf->flags & SURF_DRAWSKY )\n',
              '        HLP_WorldRecord(surf,0);\n\t\tif( surf->flags & SURF_DRAWSKY )\n'),
+            # Record decal faces even when the compiled PVS overflows. Only
+            # complete the list in the non-VBO world recording path.
+            ('\t\telse if( !R_AddSurfToVBO( surf, true ) )\n\t\t{\n',
+             '\t\telse if( !R_AddSurfToVBO( surf, true ) )\n\t\t{\n            if(surf->pdecals)HLP_DecalFacesAdd(surf);\n'),
             ('\telse R_RecursiveWorldNode( WORLDMODEL->nodes, RI.frustum.clipFlags );',
              '\telse if(!HLP_WorldListBegin()) R_RecursiveWorldNode( WORLDMODEL->nodes, RI.frustum.clipFlags );\n    HLP_WorldListEnd();'),
             # The list of visible decal faces describes the texture chains

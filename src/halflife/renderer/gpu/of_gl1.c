@@ -435,7 +435,6 @@ static uint32_t hlp_texture_version;
  * stale lines of an updated texture. */
 static uint32_t hlp_texture_flush_epoch=1,hlp_texture_frame=1,hlp_texture_barriers;
 static inline void hlp_texture_sample(ofgl_tex_t *t);
-static inline void hlp_texture_sample_gtex(const ofq2_texture_t *tex);
 /* Dynamic textures (lightmap pages and other glTexSubImage2D targets) keep a
  * fast-tier copy when there is room, so drawing them never switches the GPU's
  * texture fetch domain (each switch is a GPU drain). Changed rows reach the copy
@@ -2233,7 +2232,10 @@ ofgl_setup_tri_state(const ofq2_texture_t *tex, int alpha)
 	if(hlp_light_active)st.fb_base=(uint32_t)(uintptr_t)of_uncached(hlp_light_pixels);
 	st.fb_major_step = ofgl_fb_stride;	/* bytes/scanline (RGB565 = width*2) */
 	st.fb_minor_step = 2;			/* RGB565: 2 bytes/pixel */
-	hlp_texture_sample_gtex(tex);
+	/* begin3d selects either this binding's handle or the flat texture.
+	 * Keep the pre-sample barrier, without decoding the handle's array index. */
+	ofgl_tex_t *image=hlp_bound_image();
+	if (image && tex == &image->gtex) hlp_texture_sample(image);
 	st.tex_addr = tex->addr;
 	st.tex_width = tex->width;
 	/* Power-of-two by construction (ofgl_TexImage2D resamples every GPU
@@ -2244,7 +2246,6 @@ ofgl_setup_tri_state(const ofq2_texture_t *tex, int alpha)
 	 * SKIP_ZERO: 0x0000 texels are the transparent key (masked surfaces).
 	 * PERSP: perspective-correct s/t (else affine warping on angled surfaces). */
 	st.flags = OFQ2_EMIT_TRUECOLOR | OFQ2_EMIT_PERSP;
-	ofgl_tex_t *image=hlp_bound_image();
 	/* Fixed for the call: evaluated once here, reused by hlp_fragment_setup. */
 	int frag=hlp_fragment_enabled();
 	int alpha_key=-1,alpha_plane=0;
@@ -2389,7 +2390,7 @@ hlp_view_clear(const float *r)
 }
 
 static int
-ofgl_begin3d(const ofq2_texture_t **out_tex, float *out_tw, float *out_th)
+ofgl_begin3d(const ofq2_texture_t **out_tex, float *out_tw, float *out_th, int client_arrays)
 {
 	const ofq2_texture_t *tex;
 	float tw, th;
@@ -2471,9 +2472,10 @@ ofgl_begin3d(const ofq2_texture_t **out_tex, float *out_tw, float *out_th)
 	 * the stale bound texture instead painted those effects with whatever
 	 * skin happened to be bound. */
 	tex = &ofgl_flat_tex;
-	if (ofgl_tex2d_enabled && ofgl_cur_tex > 0 && ofgl_cur_tex < OFGL_MAX_TEX)
+	ofgl_tex_t *image = hlp_bound_image();
+	if (image)
 	{
-		ofgl_tex_t *ct = &ofgl_tex[ofgl_cur_tex];
+		ofgl_tex_t *ct = image;
 		hlp_texture_sample(ct);
 
 		if (!ct->gtex_valid && ct->texels)
@@ -2512,17 +2514,21 @@ ofgl_begin3d(const ofq2_texture_t **out_tex, float *out_tw, float *out_th)
 	 * index offsets and independently fading particles within a single draw. */
 	ofgl_batch_tex = tex;
 	ofgl_batch_alpha = -1;
-	ofgl_tex_t *image=hlp_bound_image();
 	if(ofgl_depth_test&&ofgl_depth_mask&&hlp_alpha_test&&image&&image->has_alpha)hlp_frame_has_alpha=1;
 	hlp_light_begin();
-	hlp_batch_cpu_reason=hlp_cpu_state_required();
+	hlp_batch_cpu_reason=hlp_cpu_state_required(image);
 	if ((!ofgl_blend_on&&!hlp_alpha_test) || hlp_light_active)
 	{
 		ofgl_setup_tri_state(tex, 255);
 		ofgl_batch_alpha = 255;
 	}
-	ofgl_prepare_attrs();
-	ofgl_vmemo_new_batch();
+	/* World fans and studio packets already supply every attribute, even
+	 * on their clipped CPU paths. Generic arrays need a fresh vertex cache. */
+	if (client_arrays)
+	{
+		ofgl_prepare_attrs();
+		ofgl_vmemo_new_batch();
+	}
 	ofgl_gpu_slots_valid = 0;
 	/* The object matrix survives texture/state changes and CPU triangles.
 	 * Its shadow is invalidated by matrix rebuilds and raw model batches. */
@@ -3260,7 +3266,7 @@ OFGL_DrawWorldPolys(ofgl_world_poly_t *const *polys, int count)
 	/* begin3d arms the surface state: for lit faces when the batch starts with one. */
 	int lit_now=lit?lit[0].on:0;
 	hlp_lm_begin_shift=(unsigned)lit_now;hlp_lm_begin_base=hlp_lm.base;
-	if (!ofgl_begin3d(&tex, &tw, &th)) {hlp_lm_begin_shift=0;hlp_lm_draw=0;HLP_GPU_LightmapIntent(0,0,0);return;}
+	if (!ofgl_begin3d(&tex, &tw, &th, 0)) {hlp_lm_begin_shift=0;hlp_lm_draw=0;HLP_GPU_LightmapIntent(0,0,0);return;}
 	if(lit)hlp_lm_sync(); /* changed luxels first, in stream order */
 	if(lit_now)hlp_gc_stat[17]++;
 	ofgl_world_prepare();
@@ -3410,7 +3416,7 @@ ofgl_draw_tris_3d(const GLushort *idx, int count)
 	int g;
 
 	if (count < 3 || !ofgl_draw_enabled(OFGL_DRAW_INDEXED) ||
-		!ofgl_begin3d(&tex, &tw, &th))
+		!ofgl_begin3d(&tex, &tw, &th, 1))
 	{
 		return;
 	}
@@ -3445,7 +3451,7 @@ OFGL_DrawAliasElements(const int *source_indices, int index_stride,
 	ofgl_va_vertex.ptr = (const byte *)positions;
 	ofgl_va_vertex.size = 3;
 	ofgl_va_vertex.stride = 4 * sizeof(float);
-	if (ofgl_begin3d(&tex, &tw, &th))
+	if (ofgl_begin3d(&tex, &tw, &th, 1))
 	{
 		for (int g = 0; g + 3 <= count; g += 3)
 			ofgl_alias_tri(indices[g], indices[g + 1], indices[g + 2],
@@ -3472,7 +3478,7 @@ OFGL_DrawParticleBillboards(const float *origins, const int *colours,
 	ofgl_va_vertex.stride = sizeof(positions[0]);
 	const ofq2_texture_t *tex;
 	float tw, th;
-	if (!ofgl_begin3d(&tex, &tw, &th))
+	if (!ofgl_begin3d(&tex, &tw, &th, 1))
 	{
 		ofgl_va_vertex = saved;
 		return 0;
@@ -3526,7 +3532,7 @@ ofgl_draw_arrays_3d(GLenum mode, int first, int count)
 	int i;
 
 	if (count < 3 || !ofgl_draw_enabled(OFGL_DRAW_ARRAYS) ||
-		!ofgl_begin3d(&tex, &tw, &th))
+		!ofgl_begin3d(&tex, &tw, &th, 1))
 	{
 		return;
 	}
@@ -4274,12 +4280,6 @@ static inline void hlp_texture_sample(ofgl_tex_t *t)
     if(!t)return;
     if(t->flush_epoch==hlp_texture_flush_epoch||t->fast_dirty)hlp_texture_barrier(t);
     t->used_frame=hlp_texture_frame;
-}
-static inline void hlp_texture_sample_gtex(const ofq2_texture_t *tex)
-{
-    uintptr_t a=(uintptr_t)tex,lo=(uintptr_t)&ofgl_tex[0].gtex;
-    if(a<lo||a>=lo+sizeof ofgl_tex||(a-lo)%sizeof ofgl_tex[0])return;
-    hlp_texture_sample(&ofgl_tex[(a-lo)/sizeof ofgl_tex[0]]);
 }
 static inline void hlp_alpha_count(ofgl_tex_t *t,uint8_t a,int sign)
 {

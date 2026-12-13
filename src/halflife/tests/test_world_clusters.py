@@ -59,8 +59,10 @@ static int R_CullSurface(msurface_t *s,const gl_frustum_t *f,uint bits){return s
         code+=reference+'\n'
         code+='static void HLP_AdjReset(void){}\n'
         # The renderer notes faces with decals while chaining (pocket_world_chain.inc).
-        code+='static struct {int state;} hlp_decal_faces;\n'
-        code+='static void HLP_DecalFacesBegin(void){}\nstatic void HLP_DecalFacesAdd(msurface_t *s){(void)s;}\nstatic void HLP_DecalFacesDone(void){}\n'
+        chain=(ROOT/'src/halflife/renderer/gpu/pocket_world_chain.inc').read_text()
+        # Use a small list so the synthetic map also exercises overflows.
+        decals=chain[chain.index('#define HLP_DECAL_FACES'):chain.index('/* 1: a decal of another face')]
+        code+=decals.replace('#define HLP_DECAL_FACES 256','#define HLP_DECAL_FACES 8')+'\n'
         code+=(ROOT/'src/halflife/renderer/gpu/pocket_world_list.inc').read_text()+'\n'
         code+=(ROOT/'src/halflife/renderer/gpu/pocket_world_clusters.inc').read_text()+'\n'
         # The upstream fallback records the same leaf/surface events in the
@@ -95,13 +97,14 @@ int main(void){
   surf[i]=(msurface_t){.flags=i%17==0?SURF_DRAWSKY:0,.id=i+1,.texinfo=info+i%4};
  }
  HLP_GL_ResetWorldList();
- unsigned compiled=0,overflow=0,replays=0;
+ unsigned compiled=0,overflow=0,replays=0,decal_overflow=0;
  for(unsigned trial=0;trial<20000;trial++){
   if(trial%13==0){tr.visframecount++;for(unsigned i=0;i<N;i++)nodes[i].visframe=(trial%17==0||rnd()%5)?tr.visframecount:0;nodes[0].visframe=tr.visframecount;}
   if(trial%137==0)HLP_GL_ResetWorldList();
   for(unsigned k=0;k<3;k++)tr.modelorg[k]=(int)(rnd()%500)-250;
   for(unsigned k=0;k<6;k++)RI.frustum.planes[k]=(mplane_t){k%3,(int)(rnd()%250)-125};
   RI.frustum.clipFlags=rnd()%64;r_nocull.value=trial%7==0;
+  for(unsigned i=0;i<N;i++)surf[i].pdecals=trial%3==0||(i+trial)%13==0?surf+i:NULL;
   uint32_t reference=0;
   for(unsigned pass=0;pass<3;pass++){
    events=r_stats.c_world_leafs=0;skychain=NULL;memset(tex,0,sizeof tex);tr.framecount=tr.realframecount=trial+1;
@@ -112,11 +115,22 @@ int main(void){
     else if(HLP_WorldClusters())compiled++;
     else {recorded(nodes,RI.frustum.clipFlags);overflow++;}
     HLP_WorldListEnd();assert(capture()==reference);
+    /* The decal list must match a walk of the final non-sky chains,
+     * including the recursive fallback when the PVS is oversized. */
+    unsigned expected=0;
+    for(unsigned z=0;z<4;z++)for(msurface_t*s=tex[z].texturechain;s;s=s->texturechain)if(s->pdecals){
+      expected++;
+      if(hlp_decal_faces.state==2){
+       unsigned k=0;while(k<hlp_decal_faces.n&&hlp_decal_faces.faces[k]!=s)k++;assert(k<hlp_decal_faces.n);
+      }
+    }
+    if(expected>HLP_DECAL_FACES){assert(!hlp_decal_faces.state);decal_overflow++;}
+    else assert(hlp_decal_faces.n==expected&&hlp_decal_faces.state==2&&hlp_decal_faces.frame==tr.framecount);
    }
   }
  }
- assert(compiled&&overflow&&replays);
- puts("World clusters: 20000 exact moving-view/PVS traversal comparisons, replay, overflow and map resets");
+ assert(compiled&&overflow&&replays&&decal_overflow);
+ puts("World clusters: 20000 exact moving-view/PVS traversal comparisons, replay, decals, overflow and map resets");
 }
 '''
         native(code)

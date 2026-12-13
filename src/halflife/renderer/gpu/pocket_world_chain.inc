@@ -165,8 +165,7 @@ static void HLP_AdjDecalFace( const msurface_t *fa )
 }
 /* The faces with decals among those the world walk of this frame put into
  * texture chains, noted while they were chained (pocket_world_list.inc,
- * pocket_world_clusters.inc; Xash's own walk notes nothing and leaves the
- * list unused). Until the last texture chain is drawn, the chains hold exactly
+ * pocket_world_clusters.inc, or the recursive non-VBO fallback). Until the last texture chain is drawn, the chains hold exactly
  * the faces chained then, less whole chains already drawn: a noted face is in
  * a chain iff its texture's chain is not empty. state: 0 no list, 1 noting,
  * 2 complete. */
@@ -297,9 +296,12 @@ static inline int HLP_LitInPlace( const msurface_t *fa ) { return fa->dlightfram
 static int HLP_DlightTouches( const msurface_t *fa, int sample_size )
 {
     const mextrasurf_t *info = fa->info;
-    for( int n = 0; n < MAX_DLIGHTS; n++ )
+    /* Most spheres use a low slot. Stop at the last marked light, keeping
+     * the same slot order and a logical shift even for a set top bit. */
+    unsigned bits = (unsigned)fa->dlightbits;
+    for( int n = 0; bits && n < MAX_DLIGHTS; n++, bits >>= 1 )
     {
-        if( !FBitSet( fa->dlightbits, BIT( n ))) continue;
+        if( !( bits & 1u )) continue;
         const dlight_t *dl = &gp_dlights[n];
         vec3_t origin, impact;
         if( !tr.modelviewIdentity ) Matrix4x4_VectorITransform( RI.objectMatrix, dl->origin, origin );
@@ -330,7 +332,7 @@ static int HLP_MovingLights( void )
         frame = tr.framecount; any = 0;
         if( r_dynamic->value )
             for( int n = 0; n < MAX_DLIGHTS; n++ )
-                if( gp_dlights[n].radius && gp_dlights[n].die >= gp_cl->time ) any = 1;
+                if( gp_dlights[n].radius && gp_dlights[n].die >= gp_cl->time ) { any = 1; break; }
     }
     return any;
 }
@@ -414,13 +416,22 @@ static inline void HLP_RenderSurfaceIn( msurface_t *fa, int cull_type, int fast,
             .page = fa->lightmaptexturenum, .pages = gl_lms.current_lightmap_texture, .key = p,
             .eye = tr.modelorg, .plane = fa->plane, .vecs = &fa->texinfo->vecs[0][0] };
         int dynamic = 0, rebind = 0;
-        if( HLP_LitInPlace( fa )) lit.moving = 1;
+        if( HLP_LitInPlace( fa ))
+        {
+            lit.moving = 1;
+            lit.light_sig = 0x80000000u | (unsigned)tr.framecount; /* new luxels every frame */
+        }
         else
         {
-            /* the test of R_CheckLightMap, which for nearly every face finds nothing */
+            /* Build the signature while testing the same styles for changes.
+             * Only an upload can require a second pass over cached_light. */
             int stale = fa->dlightframe == tr.framecount;
             for( int m = 0; m < MAXLIGHTMAPS && fa->styles[m] != 255; m++ )
-                stale |= fa->cached_light[m] != g_lightstylevalue[fa->styles[m]];
+            {
+                const int value = fa->cached_light[m];
+                stale |= value != g_lightstylevalue[fa->styles[m]];
+                lit.light_sig = lit.light_sig * 31u + (unsigned)value + 1u;
+            }
             if( stale )
             {
                 rebind = 1; *bound = NULL;
@@ -438,12 +449,14 @@ static inline void HLP_RenderSurfaceIn( msurface_t *fa, int cull_type, int fast,
             return;
         }
         /* the upload bound the lightmap page; without one the texture is still bound */
-        if( rebind ) { GL_Bind( XASH_TEXTURE0, t->gl_texturenum ); *bound = t; }
+        if( rebind )
+        {
+            GL_Bind( XASH_TEXTURE0, t->gl_texturenum ); *bound = t;
+            lit.light_sig = 0;
+            for( int m = 0; m < MAXLIGHTMAPS && fa->styles[m] != 255; m++ )
+                lit.light_sig = lit.light_sig * 31u + (unsigned)fa->cached_light[m] + 1u;
+        }
         lit.texnum = R_GetTexture( tr.lightmapTextures[fa->lightmaptexturenum] )->texnum;
-        /* the style values the face's luxels were last built from */
-        for( int m = 0; m < MAXLIGHTMAPS && fa->styles[m] != 255; m++ )
-            lit.light_sig = lit.light_sig * 31u + (unsigned)fa->cached_light[m] + 1u;
-        if( lit.moving ) lit.light_sig = 0x80000000u | (unsigned)tr.framecount; /* new luxels every frame */
         if( HLP_GL_WorldLit( &lit ))
             return; /* no decals (checked above), no lightmap pass */
         if( lit.moving )
