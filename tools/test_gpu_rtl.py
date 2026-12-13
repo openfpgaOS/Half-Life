@@ -21,23 +21,36 @@ def main():
     parser.add_argument("--fragments", action="store_true")
     parser.add_argument("--alpha", action="store_true")
     parser.add_argument("--fragment-project", type=Path, help="test the staged core's exact GPU macros and parameters")
+    parser.add_argument("--profile-project", type=Path,
+                        help="like --fragment-project, but keep the selected scope (--triangles/--geometry): "
+                             "the shipped core's macros and parameters, e.g. tools/stage_sdk_core.py's tree")
     parser.add_argument("--out", type=Path, help="keep this variant's results separate from release qualification")
     parser.add_argument("--qsim-model", type=Path, help="tools/build_qsim.py output to compare with (default: the one for this profile)")
     args = parser.parse_args()
     core_macros, profile_files = [], []
-    if args.fragment_project:
-        project = args.fragment_project.resolve()
+    if args.fragment_project and args.profile_project:
+        raise SystemExit("pass either --fragment-project or --profile-project")
+    project = (args.fragment_project or args.profile_project)
+    project = project.resolve() if project else None
+    if project:
         core_macros, profile_files = core_profile.macros(project)
+    if args.fragment_project:
         args.fragments=True
         if "INCLUDE_HLP_ALPHA" in core_macros: args.alpha=True
+    elif args.profile_project:
+        if not (args.triangles or args.geometry):
+            raise SystemExit("--profile-project needs --triangles or --geometry")
     elif args.fragments or args.alpha:
         raise SystemExit("Half-Life fragment RTL lives in the staged core: pass --fragment-project")
-    wide="INCLUDE_HLP_WIDE" in core_macros
-    offset="INCLUDE_HLP_POLYGON_OFFSET" in core_macros
-    fetch="INCLUDE_HLP_FETCH" in core_macros
+    # The shipped core's geometry extensions are tested in the geometry scope;
+    # a --profile-project triangle run still compiles them into the RTL.
+    extended = bool(args.fragment_project) or args.geometry
+    wide="INCLUDE_HLP_WIDE" in core_macros and extended
+    offset="INCLUDE_HLP_POLYGON_OFFSET" in core_macros and extended
+    fetch="INCLUDE_HLP_FETCH" in core_macros and extended
     if args.core is None:
-        pinned = args.fragment_project and core_profile.is_pinned(args.fragment_project.resolve())
-        args.core = args.fragment_project if pinned else ROOT.parent / "openfpgaCore"
+        pinned = project and core_profile.is_pinned(project)
+        args.core = project if pinned else ROOT.parent / "openfpgaCore"
     if args.alpha: args.fragments=True
     if args.fragments: args.geometry=True
     if args.geometry: args.triangles=True
@@ -47,20 +60,23 @@ def main():
     (output / "verification.json").write_text(json.dumps(dict(passed=False,status="running"))+"\n")
     source = output / "source"
     source.mkdir(parents=True, exist_ok=True)
-    fpga = (args.fragment_project or args.core).resolve() / "src/fpga"
+    fpga = (project or args.core.resolve()) / "src/fpga"
     test_fpga = args.core.resolve() / "src/fpga"
     inputs = [test_fpga / "test" / n for n in ("tb_gpu.v", "altsyncram_stub.v", "tb_gpu_acceptance_main.cpp", "doom_capture_replay.h")]
-    if args.fragment_project:
+    # Newer acceptance benches include the os30 truecolor blend checks (GPU_TEST_TRUECOLOR).
+    inputs += [p for p in (test_fpga / "test/gpu_os30_blend.h",) if p.is_file()]
+    if project:
         inputs += core_profile.gpu_sources(project)
         inputs += [ROOT/"src/halflife/tests/gpu_fast_texture.vh", *profile_files]
     else:
         inputs += [fpga / "common/os30" / n for n in ("gpu_core.v", "gpu_tex_cache.v")]
         inputs += [fpga / "common" / n for n in ("gpu_geometry_worker.v", "gpu_edge_walker.v")]
-    if args.fragment_project:
+    if project:
         # The reference model is the build_qsim.py variant of this exact core
         # profile (python3 tools/build_qsim.py --core <project>).
         expected = build_qsim.core_features(core_macros)
-        qsim = args.qsim_model or build_qsim.default_output(expected)
+        qsim = args.qsim_model or (build_qsim.default_output(expected) if args.fragment_project
+                                   else ROOT / "build/qsim-gpu")
     else:
         expected = None
         qsim = args.qsim_model or ROOT / ("build/qsim-gpu" if args.triangles else "build/qsim")
@@ -71,7 +87,7 @@ def main():
         built.update(fragments=model["experimental_fragments"], alpha=model["experimental_alpha"], wide=model["wide_geometry"])
         if (any(built[k] != expected[k] for k in built) or
                 model.get("compile_defines") != build_qsim.core_defines(core_macros)):
-            raise SystemExit(f"{qsim} does not model this core profile; run tools/build_qsim.py --core {args.fragment_project}")
+            raise SystemExit(f"{qsim} does not model this core profile; run tools/build_qsim.py --core {project}")
     gc_flags = ["-D" + d for d in model.get("compile_defines", model["gc_defines"])]
     inputs += [qsim / n for n in ("gpu.c", "gpu.h", "lint.c", "lint.h")]
     test = "gpu_triangles_rtl.cpp" if args.triangles else "gpu_lanes_rtl.cpp"
@@ -84,7 +100,7 @@ def main():
     for path in inputs:
         pins[str(path)] = hashlib.sha256(path.read_bytes()).hexdigest()
         shutil.copy2(path, source / path.name)
-    if args.fragments and ("p2c_zf_window_half" in (source / "gpu_core.v").read_text() or
+    if (args.fragments or project) and ("p2c_zf_window_half" in (source / "gpu_core.v").read_text() or
                            "p2e_zf_window_half" in (source / "gpu_core.v").read_text()):
         # The reference testbench exposes depth-fold debug taps. The new
         # alpha pipeline moves that fold one stage later without changing it.
@@ -99,13 +115,13 @@ def main():
     if wide: macros.append("HLP_RTL_WIDE")
     if offset: macros.append("HLP_RTL_POLYGON_OFFSET")
     if fetch: macros.append("HLP_RTL_FETCH")
-    if args.fragment_project:macros.append("HLP_RTL_CPU_RING")
+    if project:macros.append("HLP_RTL_CPU_RING")
     params = dict(INCLUDE_COMPACT_SPAN=0, INCLUDE_COLUMN_LIST=0, GPU_EW_PARALLEL_DIVS=0,
                   INCLUDE_PARAM_TRI=0, INCLUDE_VERT_TRI=1, INCLUDE_PARAM_TRI_RECS=0,
                   GPU_Z_READ_WINDOW=4, GPU_CB_READ_WINDOW=2, INCLUDE_DIRECT_COLOR=1, INCLUDE_COMBINE=1,
                   INCLUDE_XFORM_RGB=1, INCLUDE_CLIP_TRI=0, INCLUDE_VTX_CACHE=1,
                   INCLUDE_GPU_XFORM_MAC=1, INCLUDE_GPU_LIGHT=0, INCLUDE_PALETTE=0, INCLUDE_PARAM_SPAN_Q29=0)
-    if args.fragment_project:
+    if project:
         top=core_profile.core_top(project)
         cache_parameters=re.search(r"gpu_color_depth_cache\s*#\((.*?)\)\s*gpu_render_cache",top.read_text(),re.S)
         if not cache_parameters:raise ValueError("review staged render-cache instance")
@@ -196,7 +212,7 @@ end
                *(["-DINCLUDE_HLP_ALPHA"] if args.alpha else []),
                *("-D"+m for m in core_macros),
                # The os30 GPU copy lacks the shared core's cache/span-prep parameters.
-               *(["-DGPU_TB_OS30_CORE"] if args.fragment_project else []),
+               *(["-DGPU_TB_OS30_CORE"] if project else []),
                "-CFLAGS", "-std=c++17 -O2 " + " ".join("-D"+m for m in macros),
                "-LDFLAGS", f"{output / 'gpu.o'} {output / 'lint.o'}",
                *(f"-G{k}={v}" for k,v in params.items()),

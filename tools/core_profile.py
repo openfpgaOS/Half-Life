@@ -23,15 +23,25 @@ def is_pinned(project):
     return mk.is_file() and "OS30_HALFLIFE" in mk.read_text()
 
 
+def profile_args(project):
+    """Make arguments of the project's profile: a tree staged by
+    tools/stage_sdk_core.py records the shipped SDK profile in hlp-profile.json."""
+    staged = Path(project) / "hlp-profile.json"
+    return tuple(json.loads(staged.read_text())["profile"]) if staged.is_file() else PROFILE_ARGS
+
+
 def macros(project, extra=()):
     """Return (macros, provenance files) for the project's Half-Life profile."""
     project = Path(project)
     target = project / "src/fpga/targets/pocket"
     if is_pinned(project):
         out = subprocess.run(["make", "--no-print-directory", "-s", "-C", str(target),
-                              "print-defs", *PROFILE_ARGS, *extra],
+                              "print-defs", *profile_args(project), *extra],
                              check=True, capture_output=True, text=True).stdout.split()
-        return out, [target / "variants/os30.mk", target / "Makefile"]
+        files = [target / "variants/os30.mk", target / "Makefile"]
+        if (project / "hlp-profile.json").is_file():
+            files.append(project / "hlp-profile.json")
+        return out, files
     receipt = json.loads((project / "source-receipt.json").read_text())
     qsf = ((project / receipt["quartus_output_dir"]).parent / "ap_core.qsf"
            if "quartus_output_dir" in receipt else target / "ap_core.qsf")

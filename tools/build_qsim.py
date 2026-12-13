@@ -103,6 +103,16 @@ TIMING_ONLY = {
     "INCLUDE_FETCH_DATA_UNGATE", "INCLUDE_SP_COUNT_FLAGS", "GC_ADAPTIVE_ARB", "GC_SCANOUT_CHUNK40",
     "INCLUDE_CB_WINDOW1", "INCLUDE_CB_WINDOW2", "INCLUDE_Z_WINDOW8", "GS_LIGHT_SCALE_REG",
     "GS_SPCOUNT_REG", "INCLUDE_GEOM_CULL_PIPE",
+    # OS30_OPTIMIZED (SDK 1.0 os30, os30.mk): two-word blend reads, M10K
+    # texture queues, masked GPU bursts, paired triangle UV RAM, the first-line
+    # framebuffer swap cutoff and the depth sampling changes. Implementation
+    # only; openfpgaCore checks them with gpu-acceptance-os30-optimized and
+    # tools/test_gpu_rtl.py --profile-project compiles them into the RTL tests.
+    "OS30_TRIAL_BURSTS", "OS30_PACK_UV", "OS30_GUARD_FIRST_FETCH", "OS30_CB_LATE_ONLY",
+    "OS30_TEX_TIMING", "OS30_SPAN_ORIGIN_RAM", "OS30_Z_FOLD_MISS", "OS30_Z_SAMPLE",
+    # AUDIO_BANK=1: each mixer voice keeps one 32-byte line of immutable PCM;
+    # the same samples, read from SDRAM less often.
+    "INCLUDE_AUDIO_MIXER_BANK",
 }
 # Hardware the model has no counterpart for and the guest cannot observe
 # through it: the UART (GC_NO_UART removes it), the SM64 raw-LOAD alias view

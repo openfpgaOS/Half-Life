@@ -299,14 +299,30 @@ gpu:
 frame-texture-test: gpu
 	$(PYTHON) tools/test_frame_textures.py --qsim "$(FRAGMENT_QSIM)/qsim"
 
-gpu-sweep: gpu
-	$(PYTHON) tools/build_qsim.py --os30 --source src/halflife/tools/qsim
+# The release runs on the SDK runtime's os30 (src/halflife/vendor/sdk-runtime.json).
+# Its FPGA source is staged read-only from openfpgaCore, so build/qsim-gpu models
+# exactly the shipped profile and the RTL tests compile its macro list.
+SDK_CORE ?= build/sdk-os30-core
+.PHONY: sdk-core gpu-model gpu-rtl gpu-qualify
+sdk-core:
+	$(PYTHON) tools/stage_sdk_core.py --out "$(SDK_CORE)"
+
+gpu-model: sdk-core
+	$(PYTHON) tools/build_qsim.py --source "$(QSIM_SOURCE)" --core "$(SDK_CORE)" --output build/qsim-gpu
+
+gpu-sweep: gpu gpu-model
 	$(PYTHON) tools/simulate_game.py --elf build/halflife-gpu.elf --renderer gpu \
 		--qsim build/qsim-gpu/qsim --data-dir "$(GAME_DATA)" --out build/gpu-gameplay --sweep
 
-gpu-package: gpu-sweep
-	$(PYTHON) tools/test_gpu_rtl.py --triangles
-	$(PYTHON) tools/test_gpu_rtl.py --geometry
+gpu-rtl: gpu-model
+	$(PYTHON) tools/test_gpu_rtl.py --triangles --profile-project "$(SDK_CORE)"
+	$(PYTHON) tools/test_gpu_rtl.py --geometry --profile-project "$(SDK_CORE)"
+
+# Release qualification of the GPU build; gpu-package then only packages
+# (it refuses receipts that do not match the exact ELF, model and RTL inputs).
+gpu-qualify: gpu-sweep gpu-rtl
+
+gpu-package:
 	$(PYTHON) tools/package_engine.py --renderer gpu
 
 .PHONY: gpu-fragment-core gpu-fragment-rtl gpu-fragment-sweep gpu-fragment-package gpu-fragment-stage gpu-fragment-copy gpu-fragment-check
