@@ -3,6 +3,7 @@
  * callbacks. This checks the static-link ABI; it does not emulate an engine. */
 #include "modules.h"
 #include <assert.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -32,6 +33,45 @@ static edict_t query_edicts[8];
 static int entity_limit = 8;
 
 int HLP_ServerEntityLimit(void) { return entity_limit; }
+
+/* Engine-side Pocket hooks the game modules call (tools/build_hlsdk.py; the
+ * engine defines them in src/halflife/xash and src/halflife/platform). This
+ * test links no engine, so each takes the engine's own fallback: the module
+ * allocator is the C heap, change notifications have no index to update, and
+ * the indexed queries report "not indexed" so the modules scan as stock. */
+void *hlp_game_malloc(size_t size) { return malloc(size ? size : 1); }
+void *hlp_game_calloc(size_t count, size_t size) { return calloc(count ? count : 1, size ? size : 1); }
+void *hlp_game_realloc(void *memory, size_t size) { return realloc(memory, size ? size : 1); }
+void hlp_game_free(void *memory) { free(memory); }
+void *hlp_game_new(size_t size) { return hlp_game_malloc(size); }
+void *hlp_game_new_array(size_t size) { return hlp_game_malloc(size); }
+void hlp_game_delete(void *memory) { free(memory); }
+void hlp_game_delete_array(void *memory) { free(memory); }
+void HLP_GameSinCos(float x, float *sine, float *cosine) { *sine = sinf(x); *cosine = cosf(x); }
+void HLP_EntityStringStore(void *address, int value) { *(int *)address = value; }
+void HLP_AimFieldChanged(const void *address) { (void)address; }
+void HLP_PackFieldChanged(const void *address) { (void)address; }
+void HLP_PusherFieldChanged(const void *address) { (void)address; }
+void HLP_ScheduleFieldChanged(const void *address) { (void)address; }
+void HLP_SpatialFieldChanged(const void *address) { (void)address; }
+void HLP_EntityFlagsChanged(const void *address, unsigned flags) { (void)address; (void)flags; }
+void HLP_BlockersStore(const void *address, int movetype) { (void)address; (void)movetype; }
+void HLP_PhysicsChanged(void) {}
+void HLP_EntityIndexInvalidate(void) {}
+void HLP_EntityIndexSuspend(int suspend) { (void)suspend; }
+int HLP_AimNext(int after, int limit) { (void)limit; return after + 1; }
+int HLP_EntityBoxQuery(const float *lo, const float *hi, int flags, unsigned short *ids, unsigned capacity)
+{
+    (void)lo; (void)hi; (void)flags; (void)ids; (void)capacity;
+    return -1;
+}
+int HLP_PlanSteps(void) { return 0; }
+/* Client temp-entity collision; no world is loaded, so nothing is hit. */
+void HLP_TempEntTrace(int hull, float *start, float *end, int flags, void *trace)
+{
+    (void)hull; (void)start; (void)end; (void)flags; (void)trace;
+    assert(!"no temporary entities are simulated by this test");
+}
 static edict_t *entity_by_index(int index)
 {
     assert(index > 0 && index < entity_limit);

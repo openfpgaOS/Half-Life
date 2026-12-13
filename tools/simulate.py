@@ -56,19 +56,21 @@ def main():
     with (out / "frames.csv").open() as stream:
         frames = list(csv.DictReader(stream))
     expected = ["HLP_SELFTEST:", "HLP_FILETEST:", "HLP_DIAGNOSTIC_OK frames=8"]
-    if result.returncode or any(marker not in console for marker in expected) or "HLP_ERROR" in console or len(frames) != 8:
+    # hlp_platform_init presents the boot splash before the diagnostic's
+    # eight frames (src/halflife/platform/pocket.c): nine presented frames.
+    if result.returncode or any(marker not in console for marker in expected) or "HLP_ERROR" in console or len(frames) != 9:
         raise SystemExit("Pocket diagnostic failed; inspect build/simulation")
     # The progress indicator must visibly change over successive frames.
-    if len({frame["hash_px"] for frame in frames}) < 2:
+    if len({frame["hash_px"] for frame in frames[1:]}) < 2:
         raise SystemExit("Simulator did not observe changing framebuffer contents")
     if summary.get("status") != "exit" or summary.get("stop_reason") != "guest exit(0)":
         raise SystemExit("Diagnostic did not exit successfully")
     if summary.get("memory_coherency", {}).get("hazards") != 0:
         raise SystemExit("Simulator reported a memory coherency failure")
     screenshots = sorted((out / "ppm").glob("*.ppm"))
-    if len(screenshots) != 8:
-        raise SystemExit("Expected eight captured frames")
-    for path in screenshots:
+    if len(screenshots) != 9:
+        raise SystemExit("Expected the splash and eight captured frames")
+    for path in screenshots[1:]:
         check_frame(path)
     receipt = {
         "passed": True, "kind": "platform diagnostic only", "command": command,
