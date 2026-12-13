@@ -1,8 +1,15 @@
+# Pocket release 2026-12-12 (openfpgaOS core 1.0.0, source 07c39cc, SDK 1.0.0):
+# pocket/os.bin (OS 1.0.0), ap_core.sof (os25) and the os30 image. All run
+# the CPU, GPU and SDRAM at 95 MHz, pass every timing check and carry the boot
+# code from the same firmware build as os.bin; pair them only with each other.
+# Optimized CPU/GPU profile with the cached audio mixer. os30 seed 46, +0.070 ns.
+# loader.bin unchanged. Other entries keep their prior provenance; images not
+# listed here predate this kernel. Earlier notes below describe earlier images.
 # openfpgaOS runtime publish manifest — written by 'make sdk'.
 # Consumers (platforms/<t>/image.sh) verify staged artifacts against
 # these md5s; a mismatch means a hand-mixed runtime set, which boots
 # into undefined behaviour.  source: 
-84a7e3da6715606ba5acc5738adf3cc5  ./pocket/ap_core.sof
+fefa843d135f27890a7c7bcbae607101  ./pocket/ap_core.sof
 48c625e82daf68d14680893ac8cb27af  ./pocket/loader.bin
-93b5df4c8c58f9a88127cefd084ba0a9  ./pocket/os.bin
-64e14d505fe89e12ab56886fe4bde800  ./pocket/os30.rbf_r
+069d5ad5ca01dbdb2e2a61deb301d085  ./pocket/os.bin
+6039fdfd079b018f60dcf0d75b0dda99  ./pocket/os30.rbf_r
