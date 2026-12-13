@@ -21,6 +21,24 @@ def encoded(value):
     return (json.dumps(value, indent=2) + "\n").encode()
 
 
+HOME = str(Path.home()).encode()
+
+
+def portable(data):
+    """Record build and test paths relative to the repository (sibling
+    checkouts as ../name), so a release names no local directories."""
+    for before, after in ((str(ROOT) + "/", ""), (str(ROOT), "."),
+                          (str(ROOT.parent) + "/", "../"), (str(Path.home()), "~")):
+        data = data.replace(before.encode(), after.encode())
+    return data
+
+
+def check_portable(files, where=""):
+    local = [name for name, data in files.items() if HOME in data]
+    if local:
+        raise ValueError(f"local paths in {where or 'package'}: {', '.join(sorted(local))}")
+
+
 def source_archive(xash="xash"):
     files = {}
     directories = ["src", "scripts", "tools", "dist", "LICENSES", "runtime", "src/halflife/vendor/hlsdk", "src/halflife/vendor/dlmalloc"]
@@ -44,7 +62,8 @@ def source_archive(xash="xash"):
     for name in ("hlsdk", "hlsdk/freevgui", "xash3d"):
         files[f"src/halflife/vendor/{name}/.pocket-source.json"] = encoded(repository_info(ROOT / "src/halflife/vendor" / name))
     for name in ("hlsdk", xash):
-        files[f"BuildEvidence/{name}.json"] = (ROOT / f"build/{name}/build.json").read_bytes()
+        files[f"BuildEvidence/{name}.json"] = portable((ROOT / f"build/{name}/build.json").read_bytes())
+    check_portable(files, "source archive")
     data = io.BytesIO()
     with zipfile.ZipFile(data, "w", zipfile.ZIP_DEFLATED) as archive:
         for name, contents in sorted(files.items()):
@@ -258,6 +277,10 @@ def main():
     for slot, name in bindings.items():
         if slot not in external and f"{COMMON}/{name}" not in files:
             raise ValueError(f"missing boot payload: {name}")
+    for name in files:
+        if name.startswith("Verification/"):
+            files[name] = portable(files[name])
+    check_portable(files)
     manifest = {"kind": "half-life-development", "renderer":args.renderer,"gameplay_simulator_verified": True,
                 "fpga_fragment_extension":bool(args.fragment_core),
                 "fpga_wide_geometry":simulator.startswith("qsim-wide"),

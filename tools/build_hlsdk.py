@@ -566,7 +566,7 @@ def build(source, output, cross, jobs):
     overlays = source_overlay(source, output)
     cxx_headers = cxx_header_flags(cross)
     sdk = ROOT / "src/sdk"
-    flags = ["-O3",
+    flags = ["-O3", f"-ffile-prefix-map={ROOT}/=",
              "-fno-strict-aliasing", "-fwrapv", "-fno-asynchronous-unwind-tables", "-fno-unwind-tables",
              "-falign-functions=16", "-falign-loops=8", "-fno-tree-loop-distribute-patterns",
              "-MMD", "-MP",

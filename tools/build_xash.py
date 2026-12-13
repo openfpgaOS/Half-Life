@@ -2999,7 +2999,7 @@ def build(source, output, cross, jobs, renderer="soft"):
     modules = source_lists(source, renderer)
     sdk = ROOT / "src/sdk"
     cxx = cxx_header_flags(cross)
-    flags = ["-O3", "-fno-strict-aliasing", "-fwrapv",
+    flags = ["-O3", f"-ffile-prefix-map={ROOT}/=", "-fno-strict-aliasing", "-fwrapv",
              "-fno-asynchronous-unwind-tables",
              "-fno-unwind-tables", "-fno-tree-loop-distribute-patterns", "-falign-functions=16",
              "-falign-loops=8", "-MMD", "-MP",
