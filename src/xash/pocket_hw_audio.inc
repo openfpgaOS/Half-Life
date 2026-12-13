@@ -372,7 +372,7 @@ void HLP_HWAudioUpdate(void)
         /* Priority is equal for every effect: the SDK refuses allocation at
          * 31 voices instead of stealing an audible sound. Overflow is mixed
          * into reserved stream voice 31; generation handles guard reuse. */
-        of_mixer_handle_t handle = of_mixer_alloc_for_group_h(OF_MIXER_GROUP_AUX,
+        of_mixer_handle_t handle = of_mixer_alloc_immutable_for_group_h(OF_MIXER_GROUP_AUX,
             sample->pcm, limit, 0, 0, 0);
         if(!handle){reason=3;goto software;}
         ++hlp_hw_slots;
