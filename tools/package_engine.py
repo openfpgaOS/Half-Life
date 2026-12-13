@@ -229,9 +229,11 @@ def main():
         "The ten halflife_*.sav files are Pocket-managed checkpoint chunks; do not\n"
         "replace them with desktop .sav files. Both checkpoint banks together use\n"
         "2.5 MiB. Each compressed checkpoint must fit 1.25 MiB minus its header.\n"
-        "D-pad moves/turns; L/R strafe; A jump; B fire; X use; Y reload; Start menu.\n"
-        "Select+A crouch; Select+B alternate fire; Select+X flashlight; Select+Y next weapon.\n"
-        "Select+Up/Down aim vertically; Select+L quicksave; Select+R quickload.\n"
+        "D-pad walks/turns; A fire; B use; X jump; Y crouch; Start menu.\n"
+        "L1+Left/Right strafe; R1+A/B look up/down; R1+X/Y next/previous weapon.\n"
+        "Select+A alternate fire; Select+B last weapon; Select+X flashlight; Select+Y reload.\n"
+        "Select+Up/Down aim vertically; Select+L/R previous/next weapon; Select+Start quicksave.\n"
+        "Quickload is in the menu (Load Game).\n"
         "Exit through the game's Quit menu to finish saving. Sleep is unsupported.\n"
     ).encode()
     if gpu:
