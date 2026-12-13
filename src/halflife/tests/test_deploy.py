@@ -12,7 +12,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tools"))
 from deploy_pocket import install, package_payloads
-from bootstrap import PINS
+from bootstrap import PINS, runtime_receipt
 from stage_pocket import stage
 
 GAME_ELF = ROOT / "build/halflife-gpu.elf"
@@ -128,8 +128,8 @@ class DeploymentTests(unittest.TestCase):
                  for p in self.source.rglob("*") if p.is_file() and p.name != "hlvalve.pak"}
         common = "Assets/halflife/common/"
         files["README.txt"] = b"Test package; no real game data.\n"
-        if (ROOT / "src/halflife/vendor/sdk-publish.json").exists():
-            files["Verification/sdk-runtime.json"] = (ROOT / "src/halflife/vendor/sdk-publish.json").read_bytes()
+        if runtime_receipt() is not None:
+            files["Verification/sdk-runtime.json"] = runtime_receipt().read_bytes()
         files["Verification/gameplay.json"] = json.dumps({
             "passed": True, "elf_sha256": sha(files[common + "halflife.elf"]),
             "assets": {"hlvalve.pak": sha((self.source / common / "hlvalve.pak").read_bytes())}
@@ -143,12 +143,14 @@ class DeploymentTests(unittest.TestCase):
                 "source_receipt_sha256": sha(files["Verification/fpga-sources.json"]),
                 "bitstream_sha256": sha(files["Cores/thinkelastic.halflife/os30.rbf_r"])
             }).encode()
-            if "Verification/sdk-runtime.json" in files:
-                published = json.loads(files["Verification/sdk-runtime.json"])
-                published["runtime"]["os30.rbf_r"] = sha(files["Cores/thinkelastic.halflife/os30.rbf_r"])
-                published["fpga_qualification"]["bitstream_sha256"] = published["runtime"]["os30.rbf_r"]
-                published["core_source_receipt_sha256"] = sha(files["Verification/fpga-sources.json"])
-                files["Verification/sdk-runtime.json"] = json.dumps(published).encode()
+            # A fragment core ships with its own Make publish receipt (the
+            # fragment flow's tools/record_sdk_publish.py), not the SDK's.
+            bitstream = sha(files["Cores/thinkelastic.halflife/os30.rbf_r"])
+            files["Verification/sdk-runtime.json"] = json.dumps({
+                "runtime": dict(PINS, **{"os30.rbf_r": bitstream}),
+                "core_source_receipt_sha256": sha(files["Verification/fpga-sources.json"]),
+                "fpga_qualification": {"passed": True, "timing_met": True, "assembly_met": True,
+                                       "memory_init_met": True, "bitstream_sha256": bitstream}}).encode()
         files["manifest.json"] = json.dumps({"fpga_fragment_extension": fragment,
             "files": {name: sha(data) for name, data in files.items()}}).encode()
         package = self.source.parent / "package.zip"

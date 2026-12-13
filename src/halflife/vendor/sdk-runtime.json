@@ -1,0 +1,49 @@
+{
+  "kind": "openfpgaSDK runtime",
+  "description": "The Pocket runtime Half-Life ships: the unmodified openfpgaSDK 1.0.0 set in runtime/pocket. Since SDK 0.9.10 the standard os30 is the Half-Life GPU profile, so the port no longer builds or publishes its own FPGA image.",
+  "sdk": {
+    "repository": "../openfpgaSDK",
+    "commit": "efc9f8794bf0616b881fbf07669f5f4e1c98db39",
+    "release_commit": "792677f75d6bdf9cdc7f35967c3912399f9cb80f",
+    "sdk_version": "1.0.0",
+    "api_version": "1.0.0",
+    "os_version": "1.0.0"
+  },
+  "core": {
+    "repository": "../openfpgaCore",
+    "commit": "07c39ccb10cadc94bfb51a81e69b328e5a2da1d7",
+    "core_version": "1.0.0",
+    "variant": "os30",
+    "profile": [
+      "VARIANT=os30",
+      "OS30_HALFLIFE=1",
+      "OS30_OPTIMIZED=1",
+      "AUDIO_BANK=1"
+    ],
+    "fitter_seed": 46,
+    "cpu_gpu_clock_mhz": 95,
+    "timing": {
+      "setup_slack_ns": 0.07,
+      "setup_tns_ns": 0.0,
+      "hold_slack_ns": 0.021,
+      "all_checks_pass": true
+    },
+    "firmware_mif_sha256": "6d770f957959e5d6ad251203522416195852bf05e3e943d55b8657d9e2223fce",
+    "evidence": [
+      "openfpgaCore a30063f (seed 46: all 144 checks pass, setup +0.070 ns, hold +0.021 ns)",
+      "openfpgaCore 07c39cc (core 1.0.0 release)",
+      "openfpgaSDK 792677f (SDK 1.0.0 release, runtime/MANIFEST)"
+    ]
+  },
+  "runtime": {
+    "os30.rbf_r": "4c55f9c3fe5076ea813d864a899356ff1fc9f8da19bfebb17f20b545a1dffb18",
+    "os.bin": "519242ad52fdfd696f4dfc962d204dceea579a077f426ae3dbca7d55abfb8e59",
+    "loader.bin": "fc1f8d37eb0fb322006b4428f0b59d2801c9b74978bd3f24103f5f9bbfca3c99"
+  },
+  "manifest_md5": {
+    "pocket/os30.rbf_r": "6039fdfd079b018f60dcf0d75b0dda99",
+    "pocket/os.bin": "069d5ad5ca01dbdb2e2a61deb301d085",
+    "pocket/loader.bin": "48c625e82daf68d14680893ac8cb27af"
+  },
+  "physical_pocket_verified": false
+}

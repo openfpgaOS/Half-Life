@@ -7,7 +7,7 @@ from pathlib import Path
 import tempfile
 import zipfile
 
-from bootstrap import PINS, BASE_PINS, published_pins
+from bootstrap import PINS, BASE_PINS, receipt_pins, runtime_receipt
 from check_elf import check_elf
 from pack_assets import build_pak
 
@@ -44,7 +44,7 @@ def verify_layout(files):
     expected = {1: "os.bin", 2: "halflife.ini", 3: "halflife-platform.elf", 4: "hlprobe.pak"}
     if {item["id"]: item["filename"] for item in instance["data_slots"]} != expected:
         raise ValueError("boot slots do not match the Quake2 OS loader contract")
-    runtime = (published_pins(document("Verification/sdk-runtime.json"))
+    runtime = (receipt_pins(document("Verification/sdk-runtime.json"))
                if "Verification/sdk-runtime.json" in files else BASE_PINS)
     for name, digest in runtime.items():
         path = f"{COMMON}/{name}" if name == "os.bin" else f"{CORE}/{name}"
@@ -65,8 +65,8 @@ def make_package(root=ROOT):
     for name in PINS:
         destination = f"{COMMON}/{name}" if name == "os.bin" else f"{CORE}/{name}"
         files[destination] = (root / "runtime/pocket" / name).read_bytes()
-    if (root / "src/halflife/vendor/sdk-publish.json").exists():
-        files["Verification/sdk-runtime.json"] = (root / "src/halflife/vendor/sdk-publish.json").read_bytes()
+    if runtime_receipt(root) is not None:
+        files["Verification/sdk-runtime.json"] = runtime_receipt(root).read_bytes()
     with tempfile.TemporaryDirectory() as temp:
         source = Path(temp) / "probe"
         source.mkdir()

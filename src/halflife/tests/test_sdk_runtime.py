@@ -1,12 +1,13 @@
 import hashlib
 import json
+import shutil
 from pathlib import Path
 import sys
 import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'tools'))
-from bootstrap import BASE_PINS, runtime_pins, verify_runtime
+from bootstrap import BASE_PINS, FPGA_PUBLISH, SDK_RUNTIME, runtime_pins, runtime_receipt, verify_runtime
 
 
 class SDKRuntimeTests(unittest.TestCase):
@@ -59,3 +60,50 @@ class SDKRuntimeTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'not qualified'):
                 verify_runtime(self.root)
             self.publish['fpga_qualification'][field] = original
+
+
+class SDKRuntimeReceiptTests(unittest.TestCase):
+    """The release runtime is the unmodified SDK set (src/halflife/vendor/sdk-runtime.json)."""
+    ROOT = Path(__file__).resolve().parents[3]
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        shutil.copytree(self.ROOT / 'runtime', self.root / 'runtime')
+        (self.root / 'src/halflife/vendor').mkdir(parents=True)
+        self.receipt = json.loads((self.ROOT / SDK_RUNTIME).read_text())
+        self.write()
+
+    def write(self):
+        (self.root / SDK_RUNTIME).write_text(json.dumps(self.receipt))
+
+    def test_repository_runtime_matches_its_receipt(self):
+        verify_runtime(self.ROOT)
+        self.assertEqual(runtime_pins(self.ROOT), self.receipt['runtime'])
+        self.assertEqual(runtime_receipt(self.ROOT), self.ROOT / SDK_RUNTIME)
+
+    def test_fpga_publish_takes_precedence(self):
+        publish = {'runtime': dict(self.receipt['runtime'], **{'os30.rbf_r': '1' * 64}),
+                   'fpga_qualification': {'passed': True, 'timing_met': True, 'assembly_met': True,
+                                          'memory_init_met': True, 'bitstream_sha256': '1' * 64}}
+        (self.root / FPGA_PUBLISH).write_text(json.dumps(publish))
+        self.assertEqual(runtime_pins(self.root)['os30.rbf_r'], '1' * 64)
+        with self.assertRaisesRegex(ValueError, 'runtime hash mismatch: os30.rbf_r'):
+            verify_runtime(self.root)
+
+    def test_other_sdk_image_rejected(self):
+        (self.root / 'runtime/pocket/os30.rbf_r').write_bytes(b'an image from another SDK')
+        with self.assertRaisesRegex(ValueError, 'runtime hash mismatch: os30.rbf_r'):
+            verify_runtime(self.root)
+
+    def test_receipt_without_clean_timing_or_pins_rejected(self):
+        self.receipt['core']['timing']['all_checks_pass'] = False
+        self.write()
+        with self.assertRaisesRegex(ValueError, 'timing-clean'):
+            runtime_pins(self.root)
+        self.receipt['core']['timing']['all_checks_pass'] = True
+        del self.receipt['runtime']['loader.bin']
+        self.write()
+        with self.assertRaisesRegex(ValueError, 'Invalid SDK runtime receipt'):
+            runtime_pins(self.root)

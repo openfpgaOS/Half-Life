@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 import zipfile
 
-from bootstrap import PINS
+from bootstrap import PINS, runtime_receipt
 from build_extras import build_extras
 from build_hlsdk import repository_info
 from check_elf import check_elf
@@ -35,8 +35,9 @@ def source_archive(xash="xash"):
                 files[p.relative_to(ROOT).as_posix()] = p.read_bytes()
     for name in ("Makefile", "README.md", "NOTICE", "src/halflife/vendor/reference.json"):
         files[name] = (ROOT / name).read_bytes()
-    if (ROOT / "src/halflife/vendor/sdk-publish.json").exists():
-        files["src/halflife/vendor/sdk-publish.json"] = (ROOT / "src/halflife/vendor/sdk-publish.json").read_bytes()
+    for name in ("src/halflife/vendor/sdk-runtime.json", "src/halflife/vendor/sdk-publish.json"):
+        if (ROOT / name).exists():
+            files[name] = (ROOT / name).read_bytes()
     for p in (ROOT / "src/halflife/vendor/xash3d").iterdir():
         if p.is_file() and p.name != ".git":
             files[p.relative_to(ROOT).as_posix()] = p.read_bytes()
@@ -93,8 +94,8 @@ def main():
         if hashlib.sha256(contents).hexdigest() != expected:
             raise ValueError(f"runtime hash mismatch: {name}")
         files[f"{COMMON if name == 'os.bin' else CORE}/{name}"] = contents
-    if (ROOT / "src/halflife/vendor/sdk-publish.json").exists():
-        files["Verification/sdk-runtime.json"] = (ROOT / "src/halflife/vendor/sdk-publish.json").read_bytes()
+    if runtime_receipt() is not None:
+        files["Verification/sdk-runtime.json"] = runtime_receipt().read_bytes()
     if args.fragment_core:
         project=args.fragment_core.resolve()
         qualification=json.loads((project/"qualification.json").read_text())

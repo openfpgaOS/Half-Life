@@ -9,7 +9,7 @@ from pathlib import Path, PurePosixPath
 import shutil
 import tempfile
 import zipfile
-from bootstrap import PINS, BASE_PINS, published_pins
+from bootstrap import PINS, BASE_PINS, receipt_pins
 from check_elf import check_elf
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -108,7 +108,7 @@ def package_payloads(package, *, experimental=False):
             raise ValueError("Package inventory differs from its manifest")
         if "Verification/sdk-runtime.json" in files:
             published = json.loads(archive.read("Verification/sdk-runtime.json"))
-            runtime = dict(published_pins(published))
+            runtime = dict(receipt_pins(published))
         payloads = {}
         for name, expected in files.items():
             path = PurePosixPath(name)
@@ -137,7 +137,7 @@ def package_payloads(package, *, experimental=False):
                     qualification["bitstream_sha256"] != payloads[f"{CORE}/os30.rbf_r"]):
                 raise ValueError("Fragment FPGA has not passed package qualification")
             runtime["os30.rbf_r"] = qualification["bitstream_sha256"]
-            if published and (published["runtime"]["os30.rbf_r"] != qualification["bitstream_sha256"] or
+            if published and "fpga_qualification" in published and (published["runtime"]["os30.rbf_r"] != qualification["bitstream_sha256"] or
                               published["core_source_receipt_sha256"] != qualification["source_receipt_sha256"]):
                 raise ValueError("Fragment FPGA and SDK firmware are from different builds")
     return payloads, runtime

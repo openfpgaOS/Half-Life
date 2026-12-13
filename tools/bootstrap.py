@@ -1,8 +1,16 @@
 #!/usr/bin/env python3
-"""Copy the local openfpgaSDK into the standard game-port layout."""
+"""Copy the local openfpgaSDK into the standard game-port layout.
+
+  (default)  import: copy the SDK files and record the import
+  --verify   check runtime/pocket against the active runtime receipt
+  --record   record an SDK whose files are already in place (nothing is copied,
+             dist/ is never touched): src/halflife/vendor/reference.json and
+             src/halflife/.sdk-imported
+"""
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -15,13 +23,49 @@ BASE_PINS = {
 }
 
 
-def published_pins(published):
-    """Validate the runtime hashes and qualification in a Make publish receipt."""
-    pins = published["runtime"]
-    if set(pins) != set(BASE_PINS) or any(
+# The release runtime is the unmodified SDK set, described by SDK_RUNTIME. A
+# Half-Life FPGA publish (tools/record_sdk_publish.py, the fragment-core flow)
+# writes FPGA_PUBLISH and then takes precedence, as it replaces runtime/pocket.
+SDK_RUNTIME = "src/halflife/vendor/sdk-runtime.json"
+FPGA_PUBLISH = "src/halflife/vendor/sdk-publish.json"
+
+
+def _hex_pins(pins, what):
+    if not isinstance(pins, dict) or set(pins) != set(BASE_PINS) or any(
             not isinstance(v, str) or len(v) != 64 or any(c not in "0123456789abcdef" for c in v)
             for v in pins.values()):
-        raise ValueError("Invalid SDK runtime publish receipt")
+        raise ValueError("Invalid " + what)
+    return dict(pins)
+
+
+def sdk_runtime_pins(receipt):
+    """Validate an SDK runtime receipt (SDK_RUNTIME) and return its pins."""
+    if receipt.get("kind") != "openfpgaSDK runtime":
+        raise ValueError("Invalid SDK runtime receipt")
+    pins = _hex_pins(receipt.get("runtime"), "SDK runtime receipt")
+    core = receipt.get("core", {})
+    if not receipt.get("sdk", {}).get("commit") or not core.get("commit") or \
+            not core.get("timing", {}).get("all_checks_pass"):
+        raise ValueError("SDK runtime receipt does not record a timing-clean core")
+    return pins
+
+
+def receipt_pins(receipt):
+    """Pins of either receipt kind, as packaged in Verification/sdk-runtime.json."""
+    return published_pins(receipt) if "fpga_qualification" in receipt else sdk_runtime_pins(receipt)
+
+
+def runtime_receipt(root=ROOT):
+    """Path of the receipt that describes runtime/pocket, or None."""
+    for name in (FPGA_PUBLISH, SDK_RUNTIME):
+        if (Path(root) / name).exists():
+            return Path(root) / name
+    return None
+
+
+def published_pins(published):
+    """Validate the runtime hashes and qualification in a Make publish receipt."""
+    pins = _hex_pins(published.get("runtime"), "SDK runtime publish receipt")
     qualification = published.get("fpga_qualification", {})
     if (not all(qualification.get(k) for k in ("passed", "timing_met", "assembly_met", "memory_init_met"))
             or qualification.get("bitstream_sha256") != pins["os30.rbf_r"]):
@@ -30,11 +74,11 @@ def published_pins(published):
 
 
 def runtime_pins(root=ROOT):
-    """Use the matched runtime recorded after the upstream `make sdk` publish."""
-    receipt = Path(root) / "src/halflife/vendor/sdk-publish.json"
-    if not receipt.exists():
+    """The runtime/pocket hashes of the active receipt (BASE_PINS without one)."""
+    receipt = runtime_receipt(root)
+    if receipt is None:
         return dict(BASE_PINS)
-    return published_pins(json.loads(receipt.read_text()))
+    return receipt_pins(json.loads(receipt.read_text()))
 
 
 PINS = runtime_pins()
@@ -87,14 +131,77 @@ def verify_sdk_kernel(source):
             raise ValueError("SDK publish manifest mismatch: " + name)
 
 
+# What the port takes unchanged from the SDK (CLAUDE.md "SDK-owned"); --record
+# compares exactly these tracked files with the SDK commit.
+SDK_OWNED = ("Makefile", "GETTING_STARTED.md", "CLAUDE.md", "AGENTS.md", "LICENSE", "REUSE.toml",
+             "src/sdk", "src/apps", "src/tools", "scripts", "runtime", "tools/qsim", "tools/docker",
+             "tools/oci.sh", "tools/sdk-container.sh", "tools/check_release_packaging.py",
+             "tools/slotscan_prep.py")
+
+
+def sdk_versions(files):
+    """(SDK release, API) versions from an SDK tree's release notes and of_version.h."""
+    import re
+    notes = re.search(r"v(\d+\.\d+\.\d+)", files.get("RELEASE_NOTES.md", b"").decode().split("\n", 1)[0])
+    header = files["src/sdk/include/of_version.h"].decode()
+    api = ".".join(re.search(r"#define OF_API_VERSION_" + part + r"\s+(\d+)", header)[1]
+                   for part in ("MAJOR", "MINOR", "PATCH"))
+    return (notes[1] if notes else None), api
+
+
+def record(source):
+    """Record an SDK whose files are already in place; copy nothing."""
+    import io
+    import tarfile
+    commit = subprocess.check_output(["git", "-C", str(source), "rev-parse", "HEAD"], text=True).strip()
+    dirty = subprocess.check_output(["git", "-C", str(source), "status", "--porcelain", "-uno"], text=True).splitlines()
+    if dirty:
+        raise ValueError("SDK source has uncommitted changes to tracked files: " + "; ".join(dirty))
+    archive = subprocess.run(["git", "-C", str(source), "archive", commit, *SDK_OWNED, "RELEASE_NOTES.md"],
+                             check=True, capture_output=True).stdout
+    files, links = {}, {}
+    with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+        for member in tar.getmembers():
+            if member.isfile():
+                files[member.name] = tar.extractfile(member).read()
+            elif member.issym():
+                links[member.name] = member.linkname
+    sdk_version, api_version = sdk_versions(files)
+    files.pop("RELEASE_NOTES.md", None)
+    problems = [name for name, data in files.items()
+                if not (ROOT / name).is_file() or (ROOT / name).read_bytes() != data]
+    problems += [name for name, target in links.items()
+                 if not (ROOT / name).is_symlink() or str((ROOT / name).readlink()) != target]
+    if problems:
+        raise ValueError(f"{len(problems)} SDK-owned files differ from {commit[:7]}: " + ", ".join(sorted(problems)[:10]))
+    receipt_path = runtime_receipt()
+    receipt = {"reference": os.path.relpath(source, ROOT),
+               "commit": commit, "sdk_version": sdk_version, "api_version": api_version, "dirty": dirty,
+               "build_system": "SDK-owned paths taken unchanged from openfpgaSDK (CLAUDE.md)",
+               "sdk_owned": list(SDK_OWNED),
+               "files": {name: hashlib.sha256(files[name]).hexdigest() for name in sorted(files)},
+               "symlinks": dict(sorted(links.items())),
+               "runtime": runtime_pins(),
+               "runtime_receipt": str(receipt_path.relative_to(ROOT)) if receipt_path else None,
+               "qualification": "SDK provenance; Half-Life hardware performance requires device testing"}
+    (ROOT / "src/halflife/vendor/reference.json").write_text(json.dumps(receipt, indent=2) + "\n")
+    (ROOT / "src/halflife/.sdk-imported").write_text(commit + "\n")
+    print(f"Recorded SDK {sdk_version} (API {api_version}) at {commit[:7]}: {len(files)} files, {len(links)} links")
+
+
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--source", type=Path, default=ROOT.parent / "openfpgaSDK")
-    parser.add_argument("--verify", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--verify", action="store_true")
+    mode.add_argument("--record", action="store_true")
     args = parser.parse_args()
     if args.verify:
         verify_runtime()
         print("SDK runtime matches its published manifest")
+        return
+    if args.record:
+        record(args.source.resolve())
         return
     source = args.source.resolve()
     verify_sdk_kernel(source)
