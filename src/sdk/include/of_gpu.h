@@ -594,7 +594,7 @@ static uint32_t  _gpu_dbg_min_ring_free;
 #error "OF_GPU_QUEUE_WORDS must hold the largest command (>= 4097 words)"
 #endif
 
-#define _GPU_SWQ_WRAP 0xFFFFFFFFu
+#define _GPU_SWQ_WRAP (~0u)
 
 typedef struct {
     uint32_t high_water;    /* most words waiting in the queue (closed units) */
