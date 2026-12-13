@@ -222,10 +222,7 @@ static void build_profile(qenv *E, profile_t *P)
                 uint32_t tpc = arena_pc(cpu, pr->site_tgt[i]);
                 const char *tn; int tk; uint32_t ta;
                 func_of(E, tpc, &tn, &tk, &ta);
-                /* Preserve ordinary call edges too. Wrappers and cached paths
-                 * otherwise hide the callers responsible for libm/memory work.
-                 * This only changes report aggregation, not guest execution. */
-                if (tk != 4 && tpc == ta) {
+                if ((tk == 1 || tk == 2 || tk == 3) && tpc == ta) {
                     size_t k;
                     for (k = 0; k < P->nedges; k++)
                         if (P->edges[k].caller == name && P->edges[k].callee == tn) break;
@@ -524,7 +521,6 @@ int main(int argc, char **argv)
 {
     const char *elf = NULL, *data_dir = NULL, *out = NULL, *args = NULL, *app_file = NULL;
     uint64_t max_frames = 0, max_insns = 400000000000ull, ppm_start = 0;
-    int ix_ext = 0, ix_io = 0; uint64_t ix_snap_every = 0; const char *ix_snap_at = NULL; FILE *ix_csv = NULL;
     int profile = 0, ppm_every = 0, gpu_model = 1, echo = 0, verbose = 0, quiet = 0, normalize_date = 1;
     int gpu_sched = GPU_SCHED_EAGER, mem_mode = ENV_MEM_FLAT, check_invariant = 0;
     uint32_t heap_override = 0;
@@ -542,15 +538,6 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--out")) out = NEXTARG();
         else if (!strcmp(a, "--args")) args = NEXTARG();
         else if (!strcmp(a, "--frames")) max_frames = strtoull(NEXTARG(), 0, 0);
-        else if (!strcmp(a, "--ext")) ix_ext = 1;
-        else if (!strcmp(a, "--io-trace")) ix_io = 1;
-        else if (!strcmp(a, "--snap-every")) ix_snap_every = strtoull(NEXTARG(), 0, 0);
-        else if (!strcmp(a, "--snap-at")) ix_snap_at = NEXTARG();
-        else if (!strcmp(a, "--input-script")) eo.input_script = NEXTARG();
-        else if (!strcmp(a, "--nv-dir")) eo.nv_dir = NEXTARG();
-        else if (!strcmp(a, "--clock-quantum")) eo.clock_quantum = strtoull(NEXTARG(), 0, 0);
-        else if (!strcmp(a, "--device-clock")) eo.device_clock_permille = (uint32_t)strtoul(NEXTARG(), 0, 0);
-        else if (!strcmp(a, "--mixdown")) eo.mixdown = (unsigned)atoi(NEXTARG()); /* 4 (API 0.9.1) or 16 */
         else if (!strcmp(a, "--profile")) profile = 1;
         else if (!strcmp(a, "--ppm-every")) ppm_every = atoi(NEXTARG());
         else if (!strcmp(a, "--ppm-start")) ppm_start = strtoull(NEXTARG(), 0, 0);
@@ -680,20 +667,6 @@ int main(int argc, char **argv)
                  "mispredict,softfloat_calls,gpu_cmd_words,gpu_pixels,hash_cmd,hash_px,hash_z,hash_pal,"
                  "mem_hazards,gpu_barriers,gpu_wait_px\n");
 
-    if (ix_io) { snprintf(path, sizeof path, "%s/io_trace.txt", out); E.ix_io = fopen(path, "w"); }
-    env_m1_open(&E, out);
-    if (ix_snap_every || ix_snap_at) { snprintf(path, sizeof path, "%s/snap", out); mkdir(path, 0777); }
-    if (ix_ext) {
-        snprintf(path, sizeof path, "%s/frames_ext.csv", out);
-        ix_csv = fopen(path, "w");
-        fprintf(ix_csv, "row,frame,insns,cycles,dc_load,dc_store,dc_load_miss,dc_store_miss,dc_writebacks,dc_sb_full,dc_sb_hazard,"
-                "ic_miss_sdram,acc_bram,acc_mmio,acc_cram,acc_sdram_uc,n_misaligned,cbo_ops,br_mispredict,jump_mispredict,"
-                "pen_icache,pen_dcache,pen_sb,pen_uncached,pen_cbo,pen_misaligned,pen_mispredict,pen_btb_taken,pen_dep,pen_div,pen_fdiv,pen_fsqrt,pen_f2i,"
-                "svc_insns,svc_calls,vt_us,sync_reads,sync_read_bytes,async_starts,async_bytes,nv_reads,nv_read_bytes,nv_writes,nv_write_bytes,"
-                "audio_submitted,hw_starts,kernel_flips,gpu_words,gpu_batches,gpu_publishes,gpu_pixels,gpu_records,gpu_spans_persp,gpu_tex_fills,"
-                "gpu_z_tests,gpu_z_writes,gpu_px_written,gpu_clear_bytes,gpu_fences,gpu_flips,gpu_tex_flushes,gpu_obs_fence,gpu_obs_rdptr,gpu_obs_wait,"
-                "gpu_fast_read,gpu_fast_upload,gpu_fast_switch,gpu_geo_fetch_words,gpu_idx_fetch_words,gpu_ops\n");
-    }
     size_t cap_rows = 4096, nrows = 0;
     uint64_t *cols[M_N];
     for (int mi = 0; mi < M_N; mi++) cols[mi] = malloc(cap_rows * sizeof(uint64_t));
@@ -709,8 +682,7 @@ int main(int argc, char **argv)
     for (;;) {
         uint64_t left = max_insns > E.cpu->instret ? max_insns - E.cpu->instret : 0;
         if (!left) { stop_reason = "instruction limit"; break; }
-        int r = qsim_run(E.cpu, env_m1_budget(&E, left < 200000000ull ? left : 200000000ull));
-        env_m1_poll(&E);   /* m1: timer tick due? */
+        int r = qsim_run(E.cpu, left < 200000000ull ? left : 200000000ull);
         /* Run ends (timedemo result line, guest exit): a lazy schedule may still
          * hold the last FLIPs; let the GPU finish so every schedule reports the
          * same frames. */
@@ -754,46 +726,6 @@ int main(int argc, char **argv)
                 nrows++;
             }
             E.npend = 0;
-            if (ix_csv) {
-                qsim_model *m = E.cpu->model;
-                const gpu_stats_t *gs = E.gpu ? gpu_get_stats(E.gpu) : NULL;
-                uint64_t svc = 0; for (int s = 0; s < ENV_NSVC; s++) svc += E.svc_calls[s];
-                #define MV(f) (m ? m->f : 0)
-                #define GV(f) (gs ? gs->f : 0)
-                fprintf(ix_csv, "%zu,%" PRIu64, nrows - 1, E.flips);
-                uint64_t vals[] = { E.cpu->instret - E.svc_total, MV(cyc), MV(dc_load), MV(dc_store), MV(dc_load_miss), MV(dc_store_miss),
-                    MV(dc_writebacks), MV(dc_sb_full), MV(dc_sb_hazard), MV(ic_miss_sdram), MV(acc_bram), MV(acc_mmio), MV(acc_cram),
-                    MV(acc_sdram_uc), MV(n_misaligned), MV(cbo_ops), MV(br_mispredict), MV(jump_mispredict),
-                    MV(pen_icache), MV(pen_dcache), MV(pen_sb), MV(pen_uncached), MV(pen_cbo), MV(pen_misaligned), MV(pen_mispredict),
-                    MV(pen_btb_taken), MV(pen_dep), MV(pen_div), MV(pen_fdiv), MV(pen_fsqrt), MV(pen_f2i),
-                    E.svc_total, svc, E.vt_us, E.ix_sync_reads, E.ix_sync_read_bytes, E.ix_async_starts, E.ix_async_bytes,
-                    E.ix_nv_reads, E.ix_nv_read_bytes, E.ix_nv_writes, E.ix_nv_write_bytes, E.audio_submitted, E.hw_audio.starts, E.kernel_flips,
-                    GV(words), GV(batches), GV(publishes), GV(pixels), GV(records), GV(spans_persp), GV(tex_cache_fills),
-                    GV(z_tests), GV(z_writes), GV(pixels_written), GV(clear_bytes), GV(fences), GV(flips), GV(tex_flushes),
-                    GV(observations[GPU_OBS_FENCE]), GV(observations[GPU_OBS_RDPTR]), GV(observations[GPU_OBS_WAIT]),
-                    GV(fast_read_bytes), GV(fast_upload_bytes), GV(fast_domain_switches), GV(geometry_fetch_words), GV(indexed_fetch_words) };
-                for (size_t q = 0; q < sizeof vals / sizeof vals[0]; q++) fprintf(ix_csv, ",%" PRIu64, vals[q]);
-                fputc(',', ix_csv);
-                if (gs) for (int op = 0; op < 256; op++)
-                    if (gs->cmd_count[op]) fprintf(ix_csv, "%02x:%" PRIu64 ":%" PRIu64 ":%" PRIu64 ";", op, gs->cmd_count[op], gs->cmd_words[op], gs->cmd_pixels[op]);
-                fputc('\n', ix_csv);
-                #undef MV
-                #undef GV
-                if (E.ix_io) fflush(E.ix_io);
-            }
-            if (profile && (ix_snap_every || ix_snap_at)) {
-                size_t r = nrows - 1; int want = ix_snap_every && r % ix_snap_every == 0;
-                if (!want && ix_snap_at) {
-                    char tmp[32]; snprintf(tmp, sizeof tmp, "%zu", r);
-                    size_t L = strlen(tmp);
-                    for (const char *p = ix_snap_at; *p; ) {
-                        const char *e = strchr(p, ','); size_t n = e ? (size_t)(e - p) : strlen(p);
-                        if (n == L && !strncmp(p, tmp, L)) { want = 1; break; }
-                        if (!e) break; p = e + 1;
-                    }
-                }
-                if (want) { char sp[4300]; snprintf(sp, sizeof sp, "%s/snap/%06zu.tsv", out, r); qsim_ix_snapshot(E.cpu, &E.syms, sp); }
-            }
             prev = now;
             last_frame_insn = E.cpu->instret;
             if (!quiet && (nrows % 100 == 0 || E.done)) {
@@ -816,8 +748,6 @@ int main(int argc, char **argv)
     double wall = (double)(t1.tv_sec - t0.tv_sec) + 1e-9 * (double)(t1.tv_nsec - t0.tv_nsec);
     fprintf(stderr, "qsim: stop: %s\n", stop_reason);
     fclose(csv);
-    if (ix_csv) fclose(ix_csv);
-    if (E.ix_io) fclose(E.ix_io);
     if (console) fclose(console);
     read_counters(&E, &now);
 
@@ -910,14 +840,6 @@ int main(int argc, char **argv)
         fprintf(js, ", \"sha256\": \"%s\"}", sh);
     }
     fprintf(js, "],\n");
-    fprintf(js, "  \"heap_reserved_peak\": %u,\n", E.heap_reserved_peak);
-    fprintf(js, "  \"storage\": {\"read_calls\": %" PRIu64 ", \"read_bytes\": %" PRIu64 "},\n", E.storage_reads, E.storage_read_bytes);
-    fprintf(js, "  \"audio\": {\"stream_opens\": %" PRIu64 ", \"submitted\": %" PRIu64 ", \"stream_submitted\": %" PRIu64 ", \"stream_peak\": %u},\n", E.audio_stream_opens, E.audio_submitted, E.audio_stream_submitted, E.audio_stream_peak);
-    fprintf(js, "  \"audio_pcm_fnv64\": \"%016" PRIx64 "\",\n", E.audio_pcm_hash);
-    fprintf(js, "  \"hardware_audio\": {\"starts\": %" PRIu64 ", \"stops\": %" PRIu64 ", \"ends\": %" PRIu64 ", \"rejected\": %" PRIu64 ", \"voice_samples\": %" PRIu64 ", \"output_samples\": %" PRIu64 ", \"nonzero\": %" PRIu64 ", \"hash\": \"%016" PRIx64 "\", \"peak\": %u, \"sum_peak\": %u, \"mixdown\": %u, \"clipped\": %" PRIu64 ", \"max_active\": %u, \"errors\": %u},\n", E.hw_audio.starts,E.hw_audio.stops,E.hw_audio.ends,E.hw_audio.rejected,E.hw_audio.voice_samples,E.hw_audio.samples,E.hw_audio.nonzero,E.hw_audio.hash,E.hw_audio.peak,E.hw_audio.sum_peak,1u<<E.hw_audio.mixdown_shift,E.hw_audio.clipped,E.hw_audio.max_active,E.hw_audio.errors);
-    fprintf(js, "  \"async_file_requests\": %u,\n", E.file_async.token);
-    fprintf(js, "  \"video_display_mode\": %d,\n", E.display_mode);
-    fprintf(js, "  \"input_events_applied\": %u,\n", E.input_next);
     fprintf(js, "  \"wall_seconds\": %.3f,\n  \"guest_mips\": %.1f,\n", wall, (double)now.insns / 1e6 / (wall > 0 ? wall : 1));
     fprintf(js, "  \"virtual_clock\": {\"advances\": %" PRIu64 ", \"final_us\": %" PRIu64 ", \"quantum_us\": %" PRIu64 "},\n",
             E.clk_advances, E.vt_us, E.vt_quantum);
@@ -947,15 +869,6 @@ int main(int argc, char **argv)
                 gs->observations[GPU_OBS_WAIT], gs->barriers[GPU_OBS_FENCE], gs->barriers[GPU_OBS_RDPTR],
                 gs->barriers[GPU_OBS_WAIT], gs->barrier_px, gs->obs_px, gs->obs_words, gs->queue_max_words,
                 gpu_queued_words(E.gpu), gs->ring_overflows);
-        fprintf(js, ",\n  \"geometry_fetch\": {\"fans\": %" PRIu64 ", \"words\": %" PRIu64 "}", gs->geometry_fetches, gs->geometry_fetch_words);
-        fprintf(js, ",\n  \"indexed_fetch\": {\"lists\": %" PRIu64 ", \"words\": %" PRIu64 "}", gs->indexed_fetches, gs->indexed_fetch_words);
-        fprintf(js, ",\n  \"fast_textures\": {\"upload_bytes\": %" PRIu64
-                    ", \"read_bytes\": %" PRIu64 ", \"domain_switches\": %" PRIu64
-                    ", \"unsafe_switches\": %" PRIu64 ", \"high_water\": %" PRIu64
-                    ", \"unsafe_uploads\": %" PRIu64 ", \"unsafe_flushes\": %" PRIu64 "}",
-                gs->fast_upload_bytes, gs->fast_read_bytes, gs->fast_domain_switches,
-                gs->fast_unsafe_switches, gs->fast_high_water,
-                gs->fast_unsafe_uploads, gs->unsafe_tex_flushes);
     }
     if (E.lint) {
         fprintf(js, ",\n  \"memory_coherency\": {\n    \"mode\": \"%s\",\n", E.lint->strict ? "strict" : "lint");
@@ -1022,7 +935,6 @@ int main(int argc, char **argv)
     fprintf(stderr, "qsim: %zu frames, %.3f G insns, %.1f s wall, %.0f MIPS -> %s\n", nrows,
             (double)now.insns / 1e9, wall, (double)now.insns / 1e6 / (wall > 0 ? wall : 1), out);
     int rc = E.done == ENV_DONE_ERROR ? 1 : 0;
-    env_m1_close(&E, out);
     env_free(&E);
     free(argbuf);
     for (int mi = 0; mi < M_N; mi++) free(cols[mi]);

@@ -90,13 +90,6 @@ typedef struct gpu_config {
      * header-reuse semantics instead (NOT hardware behaviour).  Default 0. */
     uint8_t emulate_span_cont;
     uint8_t sched;          /* GPU_SCHED_* (default EAGER) */
-    uint8_t gc_tex_upload;  /* 0x67 texture upload command, GPU_STATUS bit 18 */
-    uint8_t gc_lightmap;    /* 0x66 lightmap unit, GPU_STATUS bit 19 */
-    /* Core profile (os30 gpu_core.v parameters and gc macros; os25 defaults
-     * 1 / 0 / 0).  tools/build_qsim.py --core sets them through HLP_QSIM_CORE_*. */
-    uint8_t param_span_list;/* INCLUDE_PARAM_SPAN_LIST: long-form 0x48 (n >= 33) */
-    uint8_t no_mirror;      /* GC_NO_MIRROR: control bits 28/29 ignored */
-    uint8_t truecolor_only; /* GC_TRUECOLOR_ONLY: every span writes RGB565 */
 } gpu_config_t;
 
 enum { GPU_SCHED_EAGER = 0, GPU_SCHED_LAZY = 1, GPU_SCHED_DRAIN = 2 };
@@ -104,10 +97,6 @@ enum { GPU_SCHED_EAGER = 0, GPU_SCHED_LAZY = 1, GPU_SCHED_DRAIN = 2 };
 enum { GPU_OBS_FENCE = 0, GPU_OBS_RDPTR = 1, GPU_OBS_WAIT = 2, GPU_OBS_N = 3 };
 
 typedef struct gpu_stats {
-    uint64_t geometry_fetches,geometry_fetch_words,indexed_fetches,indexed_fetch_words;
-    uint64_t fast_upload_bytes, fast_read_bytes, fast_domain_switches;
-    uint64_t fast_unsafe_switches, fast_high_water;
-    uint64_t fast_unsafe_uploads, unsafe_tex_flushes;
     uint64_t batches;             /* published batches (gpu_execute calls with n>0) */
     uint64_t words;               /* command words consumed */
     uint64_t cmd_count[256];      /* commands seen, by opcode */
@@ -148,13 +137,6 @@ typedef struct gpu_stats {
     uint64_t queue_max_words;     /* largest ring occupancy seen (words) */
     /* Branch coverage of RTL corner cases (see gpu_cov_names[] in gpu.c). */
     uint64_t cov[40];
-    /* m23 (gc co-design): written / source fragments multiplied by the lightmap unit (single pass),
-     * the same for the two-pass path's blend-4 depth-EQUAL second pass, MMIO upload words and
-     * texture-route writes.  0x66 / 0x67 commands and words are cmd_count / cmd_words. */
-    uint64_t gc_lit_px, gc_lit_src, gc_pass2_px, gc_pass2_src, gc_mmio_up_words, gc_mmio_route_writes;
-    /* second-pass fragments written, by the label a diagnostic ELF sends in front of each such face
-     * (short-form 0x66 with 0xDB in the top byte; index 0 = unlabelled) */
-    uint64_t gc_pass2_tag[16];
 } gpu_stats_t;
 
 extern const char *const gpu_cov_names[40];
@@ -203,17 +185,6 @@ uint32_t gpu_fence_reached(const gpu_t *g);
 const gpu_stats_t *gpu_get_stats(const gpu_t *g);
 void   gpu_reset_stats(gpu_t *g);
 void   gpu_print_stats(const gpu_t *g, FILE *f);
-void   gpu_gcap_dump(gpu_t *g, const char *dir);
-/* m23: per-pixel record of the lit / second-pass writes of one frame (see gpu.c gc_pixdump) */
-void   gpu_gc_pixdump_begin(gpu_t *g);
-int    gpu_gc_pixdump_end(gpu_t *g, const char *path);
-/* m23: lightmap-unit address checker and fast-memory poison (see gpu.c gc_lmck) */
-void   gpu_gc_lmck_enable(gpu_t *g, const char *logpath);
-void   gpu_gc_lmck_reserve(gpu_t *g, uint32_t page_rows, uint32_t arena_rows, uint32_t since_flips);
-const uint64_t *gpu_gc_lmck_counts(const gpu_t *g);
-void   gpu_gc_poison_fast(gpu_t *g);
-uint64_t gpu_gc_stale_served(const gpu_t *g);
-void   gpu_gc_lmck_dump(const gpu_t *g, const char *path);
 
 #ifdef __cplusplus
 }

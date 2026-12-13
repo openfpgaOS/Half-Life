@@ -46,22 +46,6 @@
 #define FDK_NV   2
 #define FDK_DIR  3
 
-/* m1 (m1_ext.c, included below the gc capture block) */
-static void m1_frame(qenv *E, uint64_t seq);
-static int  m1_flip_published(qenv *E, uint32_t token);
-static int  m1_mmio(qenv *E, int write, uint32_t off, uint32_t val);
-static int  m1_timer_enter(qenv *E);
-static int  m1_timer_return(qenv *E);
-static void m1_timer_set(qenv *E, uint32_t fn, uint32_t hz);
-static void m1_init(qenv *E);
-static void m1_cap_start(qenv *E);
-static uint64_t m1_cap_skip;      /* pump cycles removed from capture stamps (stage mode) */
-/* m23 (m23_ext.c) */
-static void m23_frame(qenv *E, uint64_t seq, int idx);
-static void m23_ring_cmd(uint32_t op);
-static void m23_open(qenv *E, const char *out);
-static void m23_close(void);
-
 static const char *const svc_names[ENV_NSVC] = {
     "video_init", "video_get_surface", "video_flip", "video_wait_flip", "video_vsync",
     "video_set_palette", "video_set_palette_bulk", "video_set_palette_vga4", "video_clear",
@@ -343,7 +327,6 @@ static long open_nv(qenv *E, int fd, int si, int flags)
     env_fd *f = &E->fds[fd];
     env_slot *s = &E->slots[si];
     int is_save = s->id >= 10 && s->id <= 19;
-    E->cram_nv_holds++; E->cram_cpu=1;
     f->kind = FDK_NV;
     f->slot = si;
     f->flags = flags;
@@ -403,11 +386,7 @@ static long sys_close(qenv *E, long fd)
 {
     if (fd < 3 || fd >= ENV_MAX_FDS || !E->fds[fd].in_use) return -EBADF_;
     env_fd *f = &E->fds[fd];
-    if (f->kind == FDK_NV) {
-        if(f->dirty) E->slots[f->slot].size=f->size;
-        if(E->cram_nv_holds) E->cram_nv_holds--;
-        if(!E->cram_nv_holds) E->cram_cpu=0;
-    }
+    if (f->kind == FDK_NV && f->dirty) E->slots[f->slot].size = f->size;
     f->in_use = 0;
     return 0;
 }
@@ -435,11 +414,6 @@ static long sys_read(qenv *E, long fd, uint32_t buf, uint32_t count)
     } else {
         memset(dst, 0, n);
     }
-    if (f->kind != FDK_NV) { E->storage_reads++; E->storage_read_bytes += n; }
-    if (f->kind != FDK_NV) { E->ix_sync_reads++; E->ix_sync_read_bytes += n; }
-    else { E->ix_nv_reads++; E->ix_nv_read_bytes += n; }
-    if (E->ix_io) fprintf(E->ix_io, "%c %" PRIu64 " %s %" PRIu64 " %u\n", f->kind == FDK_NV ? 'N' : 'R', E->flips, s->name, (uint64_t)f->offset, n);
-    E->cram_cpu=1; /* completed read into CPU memory */
     env_wrote(E, buf, n);
     f->offset += n;
     return n;
@@ -512,10 +486,7 @@ static long sys_write(qenv *E, long fd, uint32_t buf, uint32_t count)
     if (n > ENV_NV_CAP - f->offset) n = (uint32_t)(ENV_NV_CAP - f->offset);
     uint8_t *src = gp(E, buf, n);
     if (!src) return -14;
-    E->cram_cpu=1; /* nested NV write reasserts CPU ownership */
     memcpy(E->slots[f->slot].mem + f->offset, src, n);
-    E->ix_nv_writes++; E->ix_nv_write_bytes += n;
-    if (E->ix_io) fprintf(E->ix_io, "W %" PRIu64 " %s %" PRIu64 " %u\n", E->flips, E->slots[f->slot].name, (uint64_t)f->offset, n);
     f->offset += n;
     if (f->offset > f->size) f->size = f->offset;
     f->dirty = 1;
@@ -532,7 +503,7 @@ static long sys_statx(qenv *E, long dirfd, uint32_t path, uint32_t sx)
         long fd = sys_openat(E, path, 0);
         if (fd < 0) return -ENOENT_;
         size = E->fds[fd].size;
-        sys_close(E,fd); /* read-only NV close also releases CRAM0 */
+        E->fds[fd].in_use = 0;           /* no close side effects */
     } else {
         return -EBADF_;
     }
@@ -671,8 +642,6 @@ static long sys_munmap(qenv *E, uint32_t addr, long length)
     return 0;
 }
 
-#include "pocket_test_support.c"
-
 static long sys_brk(qenv *E, uint32_t addr)
 {
     if (addr == 0) return (long)E->cur_brk;
@@ -688,15 +657,6 @@ static long sys_brk(qenv *E, uint32_t addr)
 
 static uint64_t clock_read(qenv *E, uint32_t pc)
 {
-    if (E->opt.device_clock_permille && E->cpu->model) {
-        /* k2 device-like pacing: wall time = modelled CPU cycles at 100 MHz, scaled. */
-        uint64_t cyc = E->cpu->model->cyc;
-        if (!E->dev_clock_init) { E->dev_cyc0 = cyc; E->dev_vt0 = E->vt_us; E->dev_clock_init = 1; }
-        uint64_t t = E->dev_vt0 + (cyc - E->dev_cyc0) * (uint64_t)E->opt.device_clock_permille / 100000u;
-        if (t > E->vt_us) E->vt_us = t; else E->vt_us += 1;
-        E->clk_advances++;
-        return E->vt_us;
-    }
     int k = -1;
     for (int i = 0; i < E->nclk; i++) if (E->clk_pc[i] == pc) { k = i; break; }
     if (k < 0) {
@@ -813,16 +773,6 @@ static long linux_syscall(qenv *E, uint32_t nr, uint32_t *a)
     case 226: return 0;                                 /* mprotect */
     case 233: return 0;                                 /* madvise */
     case 291: return sys_statx(E, (int32_t)a[0], a[1], a[4]);
-    case 403: {                                      /* clock_gettime64 (riscv32 musl) */
-        if (!gp(E, a[1], 16)) return -22;
-        uint64_t us = clock_read(E, E->cpu->pc);
-        uint64_t sec = us / 1000000u;
-        wr32(E, a[1], (uint32_t)sec);
-        wr32(E, a[1] + 4, (uint32_t)(sec >> 32));
-        wr32(E, a[1] + 8, (uint32_t)(us % 1000000u) * 1000u);
-        wr32(E, a[1] + 12, 0);
-        return 0;
-    }
     case 414: return -ENOSYS_;
     case 422: return 0;                                 /* futex */
     case 172: case 178: return 1;                       /* getpid/gettid */
@@ -832,8 +782,6 @@ static long linux_syscall(qenv *E, uint32_t nr, uint32_t *a)
     fprintf(E->log, "qsim: unhandled linux syscall %u at pc %08x\n", nr, E->cpu->pc);
     return -ENOSYS_;
 }
-
-#include "pocket_async_file.c"
 
 static int vendor_call(qenv *E, uint32_t eid, uint32_t fid, uint32_t *a, int32_t *err, uint32_t *val)
 {
@@ -853,9 +801,7 @@ static int vendor_call(qenv *E, uint32_t eid, uint32_t fid, uint32_t *a, int32_t
             *val = ENV_CRAM0_BASE + 0x500000u + off;
             return 0;
         }
-        if (fid == 0) { pocket_async_start(E,a,err,val); return 0; }
-        if (fid == 1) { pocket_async_poll(E,err,val); return 0; }
-        if (fid == 2) { *val=E->file_async.active; return 0; }
+        if (fid == 1 || fid == 2) return 0;             /* ASYNC_POLL / ASYNC_BUSY: nothing pending */
         break;
     case 0xC0DE0004:                                    /* ANALOGIZER */
         if (fid == 1) return 0;                          /* not enabled */
@@ -877,8 +823,6 @@ static int on_trap(void *ctx, qsim_cpu *cpu, uint32_t cause, uint32_t tval)
         if (nr < 0xC0DE0000u) {
             if (nr < 512) E->ecalls_linux[nr]++;
             long r = linux_syscall(E, nr, a);
-            uint32_t reserved = E->cur_brk - E->brk_base + ENV_MMAP_TOP - E->mmap_bottom;
-            if (reserved > E->heap_reserved_peak) E->heap_reserved_peak = reserved;
             cpu->x[10] = (uint32_t)r;
         } else {
             if ((nr & 0xFFFFFF00u) == 0xC0DE0000u && (nr & 0xff) < 16) E->ecalls_vendor[nr & 0xff][fid & 15]++;
@@ -888,7 +832,6 @@ static int on_trap(void *ctx, qsim_cpu *cpu, uint32_t cause, uint32_t tval)
             cpu->x[11] = val;
         }
         cpu->pc += 4;
-        pocket_async_dispatch(E);
         return E->done == 2 ? QSIM_TRAP_STOP : QSIM_TRAP_RESUME;
     }
     const char *what = cause == QSIM_CAUSE_BREAKPOINT ? "ebreak (__builtin_trap)" :
@@ -995,14 +938,7 @@ static void write_ppm(qenv *E, const char *path, int idx)
     uint8_t *row = malloc(w * 3);
     for (uint32_t y = 0; y < h; y++) {
         for (uint32_t x = 0; x < w; x++) {
-            uint32_t c;
-            if (E->mode_color == 3) { /* RGB565, little endian */
-                uint16_t p = (uint16_t)fb[y * st + x * 2] |
-                             (uint16_t)fb[y * st + x * 2 + 1] << 8;
-                unsigned r = p >> 11, g = (p >> 5) & 63, b = p & 31;
-                c = (((r << 3) | (r >> 2)) << 16) |
-                    (((g << 2) | (g >> 4)) << 8) | ((b << 3) | (b >> 2));
-            } else c = E->palette[fb[y * st + x]];
+            uint32_t c = E->palette[fb[y * st + x]];
             row[x * 3] = (uint8_t)(c >> 16); row[x * 3 + 1] = (uint8_t)(c >> 8); row[x * 3 + 2] = (uint8_t)c;
         }
         fwrite(row, 1, w * 3, f);
@@ -1016,8 +952,6 @@ static void frame_event(qenv *E, int idx, uint32_t token)
     E->hw_display = idx & 3;                           /* instant vblank */
     if (E->vec_f && E->vec_frame == E->flips) E->vec_finish = idx & 3;
     uint64_t seq = E->flips++;
-    m1_frame(E, seq);
-    m23_frame(E, seq, idx);
     if (E->lint && E->check_invariant) {
         uint64_t bad = lint_check_invariant(E->lint, E->log);
         if (bad) fprintf(E->log, "qsim: strict memory invariant broken at flip %" PRIu64 ": %" PRIu64 " lines\n", seq, bad);
@@ -1027,7 +961,7 @@ static void frame_event(qenv *E, int idx, uint32_t token)
     uint32_t w = E->mode_w, h = E->mode_h, st = E->mode_stride ? E->mode_stride : w;
     uint8_t *fb = E->scan + ((uint32_t)idx << 20);
     uint64_t hp = FNV64_INIT;
-    for (uint32_t y = 0; y < h; y++) hp = fnv1a64(hp, fb + y * st, E->mode_color == 3 ? w * 2 : w);
+    for (uint32_t y = 0; y < h; y++) hp = fnv1a64(hp, fb + y * st, w);
     uint64_t hz = E->zclears ? E->zhash : 0;     /* 0 = no z clear this frame */
     E->zhash = FNV64_INIT;
     E->zclears = 0;
@@ -1058,31 +992,17 @@ static void frame_event(qenv *E, int idx, uint32_t token)
 
 static void on_gpu_flip(void *ctx, int idx, uint32_t token) { frame_event(ctx, idx, token); }
 
-/* The renderer queued a FLIP: frame-lock clock step and host frame count.
- * Unqueued ELFs publish the FLIP where they stage it, so this runs at the
- * publish; an ELF with the SDK software queue publishes it whenever the pump
- * gets to it, so m1_ext.c calls this when the FLIP is staged instead (same
- * point of the guest's frame in both builds). */
-static void flip_announce(qenv *E, uint32_t token)
-{
-    if (E->nflip_pub == (int)(sizeof E->flip_pub / sizeof E->flip_pub[0])) {
-        E->nflip_pub--;
-        memmove(E->flip_pub, E->flip_pub + 1, (size_t)E->nflip_pub * sizeof E->flip_pub[0]);
-    }
-    { static int lock = -1; static uint64_t n; if (lock < 0) { const char *s = getenv("QSIM_CLOCK_FRAME_LOCK"); lock = s ? atoi(s) : 0; }
-      if (lock > 0) { uint64_t t = 5000000u + (++n) * (uint64_t)lock; if (t > E->vt_us) E->vt_us = t; else fprintf(stderr, "qsim: frame lock lagging at flip %llu\n", (unsigned long long)n);
-                      memset(E->clk_flag, 0, sizeof E->clk_flag); } }
-    E->flip_pub[E->nflip_pub].token = token;
-    E->flip_pub[E->nflip_pub].hfc = rd32(E, E->host_framecount_addr);
-    E->nflip_pub++;
-}
-
 static void on_gpu_publish_flip(void *ctx, uint32_t hdr, const uint32_t *p)
 {
     qenv *E = ctx;
     if ((hdr & 0x1FFF) < 2 || !E->host_framecount_addr) return;
-    if (m1_flip_published(E, p[1])) return;
-    flip_announce(E, p[1]);
+    if (E->nflip_pub == (int)(sizeof E->flip_pub / sizeof E->flip_pub[0])) {
+        E->nflip_pub--;
+        memmove(E->flip_pub, E->flip_pub + 1, (size_t)E->nflip_pub * sizeof E->flip_pub[0]);
+    }
+    E->flip_pub[E->nflip_pub].token = p[1];
+    E->flip_pub[E->nflip_pub].hfc = rd32(E, E->host_framecount_addr);
+    E->nflip_pub++;
 }
 
 /* Every command the GPU executes (header + payload), before it runs.
@@ -1108,20 +1028,10 @@ static void env_gpu_cmd(qenv *E, uint32_t hdr, const uint32_t *p)
     E->cmd_words_total += 1u + n;
     if (op == 0x11 && n >= 3) {
         uint32_t addr = p[0] & 0x03FFFFFFu, w = p[1] >> 16, h = p[1] & 0xFFFF, stride = p[2] >> 16;
-        uint32_t zaddr=E->zbuffer_pointer?rd32(E,E->zbuffer_addr):E->zbuffer_addr;
-        int is_z = E->zbuffer_addr ? zaddr && addr == (zaddr & 0x03FFFFFFu)
+        int is_z = E->zbuffer_addr ? addr == (E->zbuffer_addr & 0x03FFFFFFu)
                                    : (w == 2u * E->mode_w && stride == w);
-        if(is_z&&E->zbuffer_pointer&&E->zbuffer_initialized!=zaddr){
-            E->zbuffer_initialized=zaddr;is_z=0; /* no previous depth before first clear */
-        }
         if (is_z && w && h && stride && (uint64_t)addr + (uint64_t)(h - 1) * stride + w <= E->cpu->sdram_size) {
             for (uint32_t y = 0; y < h; y++) E->zhash = fnv1a64(E->zhash, E->scan + addr + y * stride, w);
-            { const char *zd = getenv("QSIM_ZDUMP_FLIPS"), *zo = getenv("QSIM_ZDUMP_OUT");
-              if (zd && zo) { char key[32]; snprintf(key, sizeof key, ",%llu,", (unsigned long long)E->flips);
-                  char list[4200]; snprintf(list, sizeof list, ",%s,", zd);
-                  if (strstr(list, key)) { char zp[4300]; snprintf(zp, sizeof zp, "%s.%llu.%u", zo, (unsigned long long)E->flips, E->zclears);
-                      FILE *zf = fopen(zp, "wb");
-                      if (zf) { fprintf(zf, "%u %u\n", w, h); for (uint32_t y = 0; y < h; y++) fwrite(E->scan + addr + y * stride, 1, w, zf); fclose(zf); } } } }
             E->zclears++;
         }
     }
@@ -1256,73 +1166,12 @@ static void vec_mmio_write(qenv *E, uint32_t off, uint32_t val)
     gpu_mmio_write(E->gpu, off, val);
 }
 
-
-/* ------------------------------------------------------------------------ */
-/* gc capture (gc_model): QSIM_GCAP="a-b,c-d" frame ranges (by flips), QSIM_GCAP_DIR.
- * At the acquire that starts frame a: sdram.bin (committed image), cram1.bin,
- * state.bin.  Then events.bin: {u32 type,u32 a,u32 b,u32 flips,u64 cyc}
- *  1 WR off val | 2 RD off val | 3 KW just token | 4 MEM addr nbytes + data | 5 END */
-static struct {
-    int init, n, cur; uint64_t lo[64], hi[64]; const char *dir; FILE *f;
-    uint32_t rem, op, argi, arg[2]; uint32_t pend[2048][2]; int npend;
-    uint64_t nev;
-} GC = { .cur = -1 };
-static void gcap_init(void)
-{
-    GC.init = 1; const char *s = getenv("QSIM_GCAP"); GC.dir = getenv("QSIM_GCAP_DIR");
-    if (!s || !GC.dir) return;
-    while (*s && GC.n < 64) { char *e; uint64_t a = strtoull(s, &e, 10); if (*e != '-') break; uint64_t b = strtoull(e + 1, &e, 10);
-        GC.lo[GC.n] = a; GC.hi[GC.n] = b; GC.n++; s = *e == ',' ? e + 1 : e; }
-}
-static void gcap_ev(qenv *E, uint32_t t, uint32_t a, uint32_t b)
-{
-    uint32_t h[4] = { t, a, b, (uint32_t)E->flips }; uint64_t c = (E->cpu->model ? E->cpu->model->cyc : E->cpu->instret) - m1_cap_skip;
-    { static uint64_t last_c; if (c < last_c) c = last_c; last_c = c; }   /* m1: removed spans are booked at their end; keep stamps monotonic */
-    fwrite(h, 4, 4, GC.f); fwrite(&c, 8, 1, GC.f); GC.nev++;
-}
-static void gcap_boundary(qenv *E)       /* called after an acquire completed */
-{
-    if (!GC.init) gcap_init();
-    if (GC.f && E->flips > GC.hi[GC.cur]) { gcap_ev(E, 5, 0, 0); fclose(GC.f); GC.f = NULL; fprintf(stderr, "gcap: closed range %d (%llu events)\n", GC.cur, (unsigned long long)GC.nev); }
-    if (!GC.f) for (int i = 0; i < GC.n; i++) if (E->flips == GC.lo[i]) {
-        char d[4200], p[4300]; snprintf(d, sizeof d, "%s/cap_%05llu", GC.dir, (unsigned long long)GC.lo[i]); mkdir(d, 0755);
-        snprintf(p, sizeof p, "%s/sdram.bin", d); FILE *f = fopen(p, "wb"); if (!f) return;
-        fwrite(E->scan, 1, 0x04000000u, f); fclose(f);
-        gpu_gcap_dump(E->gpu, d);
-        snprintf(p, sizeof p, "%s/events.bin", d); GC.f = fopen(p, "wb"); GC.cur = i; GC.rem = 0; GC.npend = 0; GC.nev = 0;
-        uint32_t q = gpu_queued_words(E->gpu); if (q) fprintf(stderr, "gcap: WARNING %u words queued at range start\n", q);
-        gcap_ev(E, 5, 1, q);
-        m1_cap_start(E);
-        fprintf(stderr, "gcap: start range %d at flip %llu\n", i, (unsigned long long)E->flips);
-    }
-}
-static void gcap_write(qenv *E, uint32_t off, uint32_t val)
-{
-    if (!GC.f) return;
-    if (off == 0x04) {
-        if (!GC.rem) { GC.op = val >> 24; GC.rem = val & 0x1FFF; GC.argi = 0; }
-        else { if (GC.argi < 2) GC.arg[GC.argi] = val; GC.argi++; GC.rem--;
-            if (!GC.rem && GC.argi == 2 && (GC.op == 0x5f || GC.op == 0x65) && GC.npend < 2048) {
-                uint32_t nb = GC.op == 0x5f ? (GC.arg[1] & 63) * 24 : GC.arg[1] * 4;
-                if (nb && nb <= 4096 && GC.arg[0] <= 0x03ffefffu) { GC.pend[GC.npend][0] = GC.arg[0] & ~3u; GC.pend[GC.npend][1] = nb; GC.npend++; } } }
-    }
-    if (off == 0x00 && (val & 8)) {
-        for (int i = 0; i < GC.npend; i++) { uint32_t a = GC.pend[i][0], nb = GC.pend[i][1];
-            gcap_ev(E, 4, a, nb); fwrite(E->scan + a, 1, nb, GC.f); }
-        GC.npend = 0;
-    }
-    gcap_ev(E, 1, off, val);
-}
-
-#include "m1_ext.c"
-#include "m23_ext.c"
-
 static int on_mmio_read(void *ctx, qsim_cpu *cpu, uint32_t addr, unsigned size, uint32_t *val)
 {
     qenv *E = ctx;
     if (addr - ENV_GPU_BASE < 0x40) {
         uint32_t off = addr - ENV_GPU_BASE, v;
-        if (E->gpu) { int m1skip = m1_mmio(E, 0, off & ~3u, 0); v = gpu_mmio_read(E->gpu, off & ~3u); if (GC.f && !m1skip) gcap_ev(E, 2, off & ~3u, v); }
+        if (E->gpu) v = gpu_mmio_read(E->gpu, off & ~3u);
         else {
             switch (off & ~3u) {
             case 0x04: case 0x10: v = (E->ng_wrptr << 2) & 0xFFFF; break;
@@ -1353,17 +1202,7 @@ static int on_mmio_read(void *ctx, qsim_cpu *cpu, uint32_t addr, unsigned size, 
         E->sysreg_reads++;
         return 0;
     }
-#ifdef HLP_QSIM_CORE_NO_RAW_LOAD
-    /* EXCLUDE_OS30_RAW_LOAD: the 0x4B geometry region has no raw-LOAD
-     * engine behind it; its registers read zero (os30 core_top.v). */
-    if ((addr >> 24) == 0x4Bu) { *val = 0; return 0; }
-#endif
     if (addr - ENV_CRAM0_BASE < ENV_CRAM0_SIZE) {
-        if(!E->cram_cpu || E->file_async.active){
-            fprintf(stderr,"HLP_CRAM_FAULT pc=%08x addr=%08x flip=%llu pending=%d\n",
-                cpu->pc,addr,(unsigned long long)E->flips,E->file_async.active);
-            return 1;
-        }
         uint32_t v = 0;
         memcpy(&v, E->cram0 + (addr - ENV_CRAM0_BASE), size);
         *val = v;
@@ -1381,7 +1220,6 @@ static int on_mmio_write(void *ctx, qsim_cpu *cpu, uint32_t addr, unsigned size,
         uint32_t off = addr - ENV_GPU_BASE;
         if (size != 4) { fatal(E, "GPU MMIO write size %u at +%02x", size, off); return 0; }
         if (E->gpu) {
-            if (!m1_mmio(E, 1, off, val)) gcap_write(E, off, val);
             if (E->vec_nframes) vec_mmio_write(E, off, val);
             else gpu_mmio_write(E->gpu, off, val);
         } else {
@@ -1403,17 +1241,9 @@ static int on_mmio_write(void *ctx, qsim_cpu *cpu, uint32_t addr, unsigned size,
         return 0;
     }
     if (addr - ENV_CRAM0_BASE < ENV_CRAM0_SIZE) {
-        if(!E->cram_cpu || E->file_async.active){
-            fprintf(stderr,"HLP_CRAM_FAULT pc=%08x addr=%08x flip=%llu pending=%d\n",
-                cpu->pc,addr,(unsigned long long)E->flips,E->file_async.active);
-            return 1;
-        }
         memcpy(E->cram0 + (addr - ENV_CRAM0_BASE), &val, size);
         return 0;
     }
-#ifdef HLP_QSIM_CORE_NO_RAW_LOAD
-    if ((addr >> 24) == 0x4Bu) return 0;            /* raw-LOAD registers absent: writes drop */
-#endif
     E->unknown_mmio++;
     (void)cpu; (void)val;
     return 1;          /* store access fault: on_trap reports the exact pc */
@@ -1422,16 +1252,10 @@ static int on_mmio_write(void *ctx, qsim_cpu *cpu, uint32_t addr, unsigned size,
 /* ------------------------------------------------------------------------ */
 /* OS services (ENV_SPEC 3.2)                                               */
 
-#include "pocket_audio_stream.c"
-#include "pocket_mixer.c"
-
 static void audio_advance(qenv *E)
 {
-    pocket_mixer_advance(E);
     uint64_t now = E->vt_us;
-    if (E->audio_active && now > E->audio_last_t && E->audio_rate_fp16) {
-        pocket_stream_advance(E, now - E->audio_last_t);
-    } else if (E->audio_active && now > E->audio_last_t) {
+    if (E->audio_active && now > E->audio_last_t) {
         uint64_t num = (now - E->audio_last_t) * 48000u + E->audio_rd_frac;
         E->audio_rd += num / 1000000u;
         E->audio_rd_frac = num % 1000000u;
@@ -1471,9 +1295,6 @@ static int on_hook(void *ctx, qsim_cpu *cpu, uint32_t pc)
 {
     qenv *E = ctx;
     uint32_t *x = cpu->x;
-    if(pc==POCKET_ASYNC_RETURN)return pocket_async_return(E);
-    if (pc == M1_TIMER_VEC) return m1_timer_enter(E);
-    if (pc == M1_TIMER_RET) return m1_timer_return(E);
     int i = (int)((pc - ENV_SVC_BASE) / 4u);
     uint32_t a0 = x[10], a1 = x[11], a2 = x[12], a3 = x[13];
     uint32_t r0 = x[10], r1 = x[11];
@@ -1496,22 +1317,14 @@ static int on_hook(void *ctx, qsim_cpu *cpu, uint32_t pc)
         v_sync(E);
         if ((unsigned)E->buf_draw >= 3 || E->buf_draw == E->buf_display || E->buf_draw == E->buf_ready)
             E->buf_draw = v_pick(E);
-        /* targets/pocket/video.c cleans the CPU framebuffer before queueing. */
-        if (E->lint) lint_cbo_range(E->lint, 1u,
-            fb_addr[E->buf_draw] - E->cpu->sdram_base, E->frame_bytes, E->lint->env_pc);
         v_swapctrl_write(E, ((uint32_t)E->buf_draw << 1) | 1u);
         E->swap_kicked = 1;
         E->buf_ready = E->buf_draw;
         E->buf_draw = v_pick(E);
         E->kernel_flips++;
-        frame_event(E, E->buf_ready, 0); /* Observe the CPU-presented frame. */
         r0 = fb_addr[E->buf_draw];
         break;
     case 3: v_sync(E); break;                        /* video_wait_flip */
-    case 5:                                          /* video_set_palette(index, 0x00RRGGBB) */
-        E->palette[a0 & 255] = a1 & 0xFFFFFF;
-        E->palette_sets++;
-        break;
     case 6: {                                        /* video_set_palette_bulk */
         int n = (int32_t)a1;
         if (n > 256) n = 256;
@@ -1545,9 +1358,7 @@ static int on_hook(void *ctx, qsim_cpu *cpu, uint32_t pc)
         int just = (int32_t)a0;
         v_sync(E);
         if (just < 0) { r0 = (uint32_t)E->buf_draw; break; }
-        if (GC.f) gcap_ev(E, 3, (uint32_t)just, a1);
         if (E->gpu) gpu_wait_fence(E->gpu, a1);       /* bounded GPU_FENCE_REACHED poll (video.c:1229-1236) */
-        if (GC.f && E->gpu) { gcap_ev(E, 6, (uint32_t)just, 153600); fwrite(E->scan + (((uint32_t)just & 3) << 20), 1, 153600, GC.f); }
         uint32_t fence = E->gpu ? gpu_fence_reached(E->gpu) : E->ng_fence;
         int fence_ok = (int32_t)(fence - a1) >= 0;
         v_sync(E);
@@ -1560,38 +1371,20 @@ static int on_hook(void *ctx, qsim_cpu *cpu, uint32_t pc)
         v_sync(E);
         E->buf_draw = v_pick(E);
         r0 = (uint32_t)E->buf_draw;
-        if (E->gpu) gcap_boundary(E);
         break;
     }
     case 13: r0 = a0 < 3 ? fb_addr[a0] : 0; break;  /* video_buffer_addr */
-    case 14: pocket_test_input_latch(E); break;      /* input_poll */
-    case 15: pocket_test_input_state(E, a0, a1); break; /* input_get_state(player, out) */
-    case 16: pocket_test_input(E, a0); break;                /* input_poll_p0 */
+    case 14: break;                                  /* input_poll */
+    case 15: gzero(E, a1, 24); break;                /* input_get_state */
+    case 16: gzero(E, a0, 24); break;                /* input_poll_p0 */
     case 17: break;
-    case 18: case 21: pocket_mixer_service(E,i,x+10,&r0,&r1); break;
-    case 57: case 58: pocket_mixer_service(E,i,x+10,&r0,&r1); break; /* group/master volume */
-    case 51: break; /* video_set_vsync_callback: no interrupt here */
-    case 59: {                                       /* audio_stream_open(source Hz) */
-        if ((int32_t)a0 <= 0) { r0 = (uint32_t)-1; break; }
-        audio_advance(E);
-        uint64_t rate = ((uint64_t)a0 << 16) / 48000u;
-        E->audio_rate_fp16 = rate > 0x20000u ? 0x20000u : (uint32_t)rate;
-        E->audio_active = 1;
-        E->audio_wr = E->audio_rd = E->audio_rd_frac = E->audio_clock_frac = 0;
-        ++E->audio_stream_opens;
-        r0 = 0;
-        break;
-    }
-    case 61: audio_advance(E); r0 = audio_room(E) >= 131072u / 4; break;
-    case 62:                                         /* audio_stream_close */
+    case 18: case 21: case 57: case 58: break;       /* mixer_init/stop_all/group vol/master vol */
     case 40:                                          /* audio_init */
         audio_advance(E);
         E->audio_active = 0;
-        E->audio_rate_fp16 = E->audio_clock_frac = 0;
         E->audio_wr = E->audio_rd = 0;
         E->audio_rd_frac = 0;
         break;
-    case 60:                                         /* audio_stream_write */
     case 41: {                                       /* audio_write(samples, pairs) */
         int32_t n = (int32_t)a1;
         audio_advance(E);
@@ -1603,15 +1396,7 @@ static int on_hook(void *ctx, qsim_cpu *cpu, uint32_t pc)
         }
         uint32_t room = audio_room(E);
         if ((uint32_t)n > room) n = (int32_t)room;
-        if (!gp(E, a0, (uint32_t)n * 4)) { r0 = 0; break; }
         E->audio_wr += (uint32_t)n;
-        E->audio_submitted += (uint32_t)n;
-        E->audio_pcm_hash=fnv1a64(E->audio_pcm_hash,gp(E,a0,(uint32_t)n*4),(uint32_t)n*4);
-        for(const uint8_t *pcm=gp(E,a0,(uint32_t)n*4),*end=pcm+(uint32_t)n*4;pcm<end;pcm+=2){
-            int v=(int16_t)(pcm[0]|pcm[1]<<8);unsigned m=(unsigned)(v<0?-v:v);
-            if(m>E->audio_stream_peak)E->audio_stream_peak=m;
-        }
-        if (i == 60) E->audio_stream_submitted += (uint32_t)n;
         r0 = (uint32_t)n;
         break;
     }
@@ -1635,21 +1420,17 @@ static int on_hook(void *ctx, qsim_cpu *cpu, uint32_t pc)
         break;
     case 69: gzero(E, a0, 112); break;               /* input_get_keyboard_state */
     case 70: gzero(E, a0, 20); break;                /* input_read_mouse_state */
-    case 73: case 75: case 76: case 77: case 78: case 79: case 80: case 81: case 82:
-    case 83: case 84: case 85: case 86: case 87: case 88: case 89: case 90:
-        pocket_mixer_service(E,i,x+10,&r0,&r1); break;
-    case 91: {                                       /* mixer_poll_ended_h(out, max) */
-        pocket_mixer_advance(E);
-        uint64_t ended[64];
-        uint32_t max = a1 > 64 ? 64 : a1;
-        if (a0 && max && !gp(E, a0, max * 8)) { r0 = 0; break; }
-        r0 = pocket_mixer_poll_ended(&E->hw_audio, a0 ? ended : NULL, a0 ? max : 0);
-        for (uint32_t k = 0; a0 && k < r0; k++) {
-            wr32(E, a0 + 8 * k, (uint32_t)ended[k]);
-            wr32(E, a0 + 8 * k + 4, (uint32_t)(ended[k] >> 32));
-        }
+    case 73: {                                       /* mixer_alloc_for_group_h -> uint64 */
+        uint64_t seq = ++E->mixer_seq;
+        uint64_t h = (seq << 8) | (seq % 32);
+        r0 = (uint32_t)h; r1 = (uint32_t)(h >> 32);
         break;
     }
+    case 75: case 79: case 80: case 81: case 82: case 83: case 84: case 85: case 87: case 88:
+    case 89: case 90:
+        break;                                        /* handle setters: no observable effect */
+    case 86: r0 = 0; break;                          /* mixer_get_position_h */
+    case 76: r0 = 1; break;                          /* mixer_handle_active */
     case 94: {                                       /* video_set_mode(const mode*) */
         uint8_t *m = gp(E, a0, 8);
         uint16_t w, h, s, st; uint32_t fb, old = E->frame_bytes;
@@ -1718,19 +1499,6 @@ static int on_hook(void *ctx, qsim_cpu *cpu, uint32_t pc)
         }
         break;
     }
-    /* Blocking reads in this simulator complete synchronously without a DMA
-     * wait loop. Accept idle-hook registration; there is no waiting interval
-     * in which to invoke it. This does not validate audio during real SD I/O. */
-    case 104: break;                                   /* file_set_idle_hook */
-    /* SDK 0.9.7's of_time_us/of_time_ms call the services table instead of
-     * the timer ecall; both read the same clock (ENV_SPEC, kernel timer.c).
-     * Key the virtual clock's spin detection on the caller (ra), as the ecall
-     * path keys it on each inlined call site: keyed on the shared service
-     * entry, unrelated reads would look like one polling loop and advance it. */
-    case 43: m1_timer_set(E, a0, a1); break;                     /* timer_set_callback (m1_ext.c) */
-    case 44: m1_timer_set(E, 0, 0); break;                       /* timer_stop */
-    case 45: r0 = (uint32_t)clock_read(E, x[1]); break;          /* timer_get_us */
-    case 46: r0 = (uint32_t)(clock_read(E, x[1]) / 1000u); break; /* timer_get_ms */
     case 105: r0 = 0; break;                         /* input_is_docked */
     default:
         fatal(E, "unimplemented OS service %d (%s) called from %08x", i, svc_names[i], x[1]);
@@ -1847,7 +1615,7 @@ int env_init(qenv *E, const char *elf_path, const app_profile *app, const char *
     E->cmd_hash = FNV64_INIT;
     E->zhash = FNV64_INIT;
     E->vt_us = 5000000u;           /* [CHOICE] 5 s since boot at app entry */
-    E->vt_quantum = E->opt.clock_quantum ? E->opt.clock_quantum : 200000u;       /* ENV_SPEC 7.4 */
+    E->vt_quantum = 200000u;       /* ENV_SPEC 7.4 */
     E->hw_display = 0; E->buf_display = 0; E->buf_draw = 1; E->buf_ready = -1;
     E->mode_w = 320; E->mode_h = 240; E->mode_stride = 320; E->frame_bytes = 76800;
     E->cram0 = calloc(1, ENV_CRAM0_SIZE);
@@ -1870,28 +1638,19 @@ int env_init(qenv *E, const char *elf_path, const app_profile *app, const char *
     const qsim_sym *s;
     if (app->frame_symbol[0] && (s = qsim_syms_lookup(&E->syms, app->frame_symbol)))
         E->host_framecount_addr = s->addr;
-    const char *zname=app->zbuffer_symbol;
-    if(zname[0]=='*'){E->zbuffer_pointer=1;zname++;}
-    if(zname[0]&&(s=qsim_syms_lookup(&E->syms,zname)))E->zbuffer_addr=s->addr;
-    else E->zbuffer_pointer=0;
+    if (app->zbuffer_symbol[0] && (s = qsim_syms_lookup(&E->syms, app->zbuffer_symbol)))
+        E->zbuffer_addr = s->addr;
 
     /* memory model (loader.c steps 6-9) */
     E->brk_base = E->cur_brk = E->bss_end;
     E->mmap_bottom = ENV_MMAP_TOP;
 
-    qsim_add_hook(cpu,POCKET_ASYNC_RETURN);
-    m1_init(E);
     /* services table (ENV_SPEC 3.1) */
     wr32(E, ENV_SVC_TABLE, 0x4F535643u);
     wr32(E, ENV_SVC_TABLE + 4, 2);
     wr32(E, ENV_SVC_TABLE + 8, ENV_NSVC);
     for (int i = 0; i < ENV_NSVC; i++) {
-        /* Instant presentation has no scanout clock. Advertise the two
-         * optional timing/refresh services as absent for SDK fallback. */
-        if (i == 64 || i == 65 || i == 92 || i == 93) {
-            wr32(E, ENV_SVC_TABLE + 12 + 4u * (uint32_t)i, 0);
-            continue;
-        }
+        if (i == 64 || i == 65) { wr32(E, ENV_SVC_TABLE + 12 + 4u * (uint32_t)i, 0); continue; }
         uint32_t a = ENV_SVC_BASE + 4u * (uint32_t)i;
         wr32(E, ENV_SVC_TABLE + 12 + 4u * (uint32_t)i, a);
         qsim_add_hook(cpu, a);
@@ -1901,8 +1660,8 @@ int env_init(qenv *E, const char *elf_path, const app_profile *app, const char *
     uint32_t heap_size = heap_size_override ? heap_size_override : ENV_MMAP_TOP - E->bss_end;
     const uint32_t caps[25] = {
         0x43415053u, 4, E->bss_end, heap_size, 0x10000000u, 76800, 320, 240, 320,
-        0x13A80000u, 0x00080000u, 0x2617E75Bu, 32, 48000, 1, 0, 0x04000000u, 0x01000000u,
-        0x00000900u, 100000000u, 0x10000000u, 0x50000000u, ENV_GPU_BASE, 0x01000000u, 1,
+        0x13A80000u, 0x00080000u, 0x01A7E35Bu, 32, 48000, 1, 0, 0x04000000u, 0x01000000u,
+        0x00000900u, 100000000u, 0x10000000u, 0x50000000u, ENV_GPU_BASE, 0, 1,
     };
     for (int i = 0; i < 25; i++) wr32(E, ENV_CAPS_ADDR + 4u * (uint32_t)i, caps[i]);
 
@@ -1996,9 +1755,6 @@ int env_init(qenv *E, const char *elf_path, const app_profile *app, const char *
         sl->size = (uint64_t)st.st_size;
     }
 
-    if (pocket_test_init(E)) return -1;
-    E->hw_audio.mixdown_shift = E->opt.mixdown == 16 ? 4u : 2u;
-
     /* Memory coherency model.  The loader ends with of_cache_flush()
      * (kernel/loader.c:399), so at app entry L1 is empty and every byte the
      * loader/argv/caps setup wrote is committed: C starts as a copy of V. */
@@ -2030,7 +1786,6 @@ int env_init(qenv *E, const char *elf_path, const app_profile *app, const char *
 
 void env_free(qenv *E)
 {
-    pocket_test_nv_flush(E);
     for (int i = 0; i < E->nslots; i++) {
         if (E->slots[i].host_fd >= 0) close(E->slots[i].host_fd);
         if (E->slots[i].nv) free(E->slots[i].mem);

@@ -1,9 +1,3 @@
-#define HLP_QSIM_INDEXED_FETCH 1
-#define HLP_QSIM_FETCH 1
-#define HLP_QSIM_POLYGON_OFFSET 1
-#define HLP_QSIM_WIDE 1
-#define HLP_QSIM_ALPHA 1
-#define HLP_QSIM_FRAGMENT 1
 //------------------------------------------------------------------------------
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileType: SOURCE
@@ -78,20 +72,6 @@ typedef struct tex_line {
 } tex_line_t;
 
 struct gpu {
-    uint8_t hlp_fast[0x01000000];
-    uint32_t hlp_fast_upload, hlp_fast_enabled;
-    int32_t hlp_offset_factor, hlp_offset_units, hlp_offset_result;
-    int hlp_offset_enabled;
-    uint32_t hlp_alpha[2];
-    uint32_t gc_lm[3];   /* 0x66 lightmap unit: base, {t_add,s_add}, control */
-    /* m23 instrumentation: texture-cache byte addresses read by the current fragment */
-    uint32_t gc_rd_addr[8]; unsigned gc_rd_n;
-    struct gc_pixdump *gc_pd;
-    struct gc_lmck *gc_ck;   /* m23: lightmap-unit address checker (QSIM_GC_LMCK) */
-    uint32_t hlp_tri[17], hlp_object[26], hlp_vertices[32][6];
-    uint32_t hlp_pixel[3],hlp_fog_lut[512],hlp_fog_loaded;
-    int32_t hlp_plane[4][3],hlp_depth_bias;
-    int hlp_valid, hlp_drawing;
     gpu_config_t cfg;
     gpu_mem_if_t mem;
     gpu_stats_t  st;
@@ -196,30 +176,20 @@ static inline void mem_wr(gpu_t *g, uint32_t a, uint8_t v)
 
 /* gpu_tex_cache.v: addr[3:0] byte in line, addr[13:4] set, addr[25:14] tag.
  * Fill = one 4-word burst of the aligned line; never updated by GPU writes. */
-static uint8_t hlp_texture_read(gpu_t *g, uint32_t a, int peek)
-{
-    if (g->hlp_fast_enabled) {
-        if (!peek) g->st.fast_read_bytes++;
-        return g->hlp_fast[a & 0x00ffffffu];
-    }
-    return peek ? mem_peek(g, a) : mem_rd(g, a);
-}
-
 static uint8_t cache_rd(gpu_t *g, uint32_t a)
 {
     a = ADDR26(a);
-    if (g->gc_rd_n < 8) g->gc_rd_addr[g->gc_rd_n++] = a;
     if (!g->cfg.tex_cache)
-        return hlp_texture_read(g, a, 0);
+        return mem_rd(g, a);
     tex_line_t *l = &g->cache[(a >> 4) & 0x3FF];
     uint32_t tag = a >> 14;
     if (l->valid && l->tag == tag) {
         g->st.tex_cache_hits++;
-        if (l->data[a & 0xF] != hlp_texture_read(g, a, 1)) COV(g, COV_STALE_TEXEL);
+        if (l->data[a & 0xF] != mem_peek(g, a)) COV(g, COV_STALE_TEXEL);
     } else {
         uint32_t line = a & ~0xFu;
         for (int i = 0; i < 16; i++)
-            l->data[i] = hlp_texture_read(g, line + (uint32_t)i, 0);
+            l->data[i] = mem_rd(g, line + (uint32_t)i);
         l->tag = tag;
         l->valid = 1;
         g->st.tex_cache_fills++;
@@ -380,13 +350,9 @@ typedef struct pix_state {
 FILE *gpu_trace_file;   /* per-pixel source trace for RTL differential debug */
 #endif
 
-static void hlp_os30_fragment(gpu_t *, const span_ctx_t *, const pix_state_t *, int32_t, int32_t);
-static void gc_fragment(gpu_t *, const span_ctx_t *, const pix_state_t *, int32_t, int32_t);
-
 static void fragment(gpu_t *g, const span_ctx_t *c, const pix_state_t *ps,
                      int32_t s, int32_t t)
 {
-    if (g->hlp_drawing) { gc_fragment(g, c, ps, s, t); return; }
 #ifdef GPU_TRACE
     if (gpu_trace_file)
         fprintf(gpu_trace_file, "%07x %08x %08x %08x %06x\n", ps->fb, (uint32_t)s, (uint32_t)t,
@@ -577,21 +543,13 @@ static void persp_loop(gpu_t *g, span_ctx_t *c, pix_state_t *ps, uint32_t count,
     p.anchor_t = t_end;
 
     uint32_t done = 0;
-    int32_t s, t, ss, ts, previous_s=0, previous_t=0;
+    int32_t s, t, ss, ts;
     pss_pass(g, &p, (int)count, &s, &t, &ss, &ts);          /* slot A */
     for (uint32_t seg = 0; done < count; seg++) {
         if (seg > 0) {
             int fc = (int)count - 16 * (int)seg;             /* slot B */
             pss_pass(g, &p, fc < 0 ? 0 : fc, &s, &t, &ss, &ts);
         }
-        int32_t scc=0,tcc=0;
-        if(g->hlp_drawing&&!q29&&seg){
-            scc=(int32_t)((uint32_t)p.anchor_s-2*(uint32_t)s+(uint32_t)previous_s)>>8;
-            tcc=(int32_t)((uint32_t)p.anchor_t-2*(uint32_t)t+(uint32_t)previous_t)>>8;
-            ss=(int32_t)((uint32_t)p.anchor_s-(uint32_t)s-120*(uint32_t)scc)>>4;
-            ts=(int32_t)((uint32_t)p.anchor_t-(uint32_t)t-120*(uint32_t)tcc)>>4;
-        }
-        previous_s=s;previous_t=t;
         uint32_t npix = count - done;
         if (npix > 16) npix = 16;
         for (uint32_t j = 0; j < npix; j++) {
@@ -600,7 +558,6 @@ static void persp_loop(gpu_t *g, span_ctx_t *c, pix_state_t *ps, uint32_t count,
             if (j != 15) {           /* sp_seg_left != 0: advance within segment */
                 s = add32(s, ss);
                 t = add32(t, ts);
-                ss=add32(ss,scc);ts=add32(ts,tcc);
             }
         }
         done += npix;
@@ -671,8 +628,8 @@ static void draw_record(gpu_t *g, unsigned idx, uint8_t opcode)
     c.light_step = axis ? g->light_dv : g->light_du;
     c.tex_base = g->sp_tex_addr;
     c.cmap_id = g->sp_colormap_id;
-    c.mirror_s = g->cfg.no_mirror ? 0 : g->sp_mirror_s;   /* GC_NO_MIRROR: sp_mirror_* tied 0 */
-    c.mirror_t = g->cfg.no_mirror ? 0 : g->sp_mirror_t;
+    c.mirror_s = g->sp_mirror_s;
+    c.mirror_t = g->sp_mirror_t;
     c.flags = g->sp_attr_persp ? (g->sp_flags | SPF_PERSP) : (g->sp_flags & (uint8_t)~SPF_PERSP);
     c.clamp_en0 = g->clamp0_min != 0 || g->clamp0_max != 0;
     c.clamp_en1 = g->clamp1_min != 0 || g->clamp1_max != 0;
@@ -951,265 +908,6 @@ static void exec_set_tri_state(gpu_t *g, const uint32_t *p, uint32_t n)
     }
 }
 
-/* 0x67 writes the frame model's fast-texture image (the benches mirror SDRAM instead). */
-/* ---- m23: lightmap-unit address checker (QSIM_GC_LMCK=1) -------------------------------------------
- * For every fragment the unit multiplies, the luxel address must
- *   - lie inside the atlas the renderer reserved (rows known from hlp_gc_info, or the in-stream marker),
- *   - have been written (0x67) since that reservation,
- *   - with a diagnostic ELF (in-stream labels, 0x66 short form with a 0xdc..0xdf top byte): lie inside the
- *     cell the renderer gave the face (its luxel rectangle in a page, or its block), and that cell must have
- *     been uploaded for this very face (owner label of the upload),
- *   - not be served from a texture-cache line that is older than the memory behind it.
- * Labels: dc reserve {page_rows/128 [5:0], arena_rows [18:6]}; dd cell origin {x0 [8:0], y0 [20:9], kind
- * [22:21] 1 page 2 block}; de cell size {w-1 [8:0], h-1 [20:9], valid [23]}; df {id [12:0], [23] 1: owner of
- * the uploads that follow, 0: id of the face's cell}.  Violations: counters per frame (m23_frames.csv) and
- * the first ones of each kind in <out>/lmck.log. */
-struct gc_lmck {
-    uint32_t *stamp;                  /* per 16-bit word of fast memory: flips + 1 at its last write, 0 never */
-    uint16_t *owner;                  /* per word: owner label of that write (0xffff: none) */
-    uint32_t since;                   /* stamps below this are older than the atlas */
-    uint32_t page_rows, arena_rows, reserves, labels;
-    uint16_t up_owner;
-    struct { uint16_t x0, y0, w, h, id; uint8_t kind, valid; uint32_t aux; } cell;
-    uint64_t n[12];                   /* 8 second-pass fragments checked against their face's luxel rectangle (label kind 3), 9 outside it, 10 outside by more than one luxel; 0 checked, 1 outside atlas, 2 unwritten, 3 outside cell (block), 4 owner, 5 stale line, 6 outside page rect by more than one luxel, 7 no cell label */
-    FILE *log; unsigned logged[8];
-    uint64_t hist[3][12], hist_bad[3][12];
-    int32_t ps, pt; uint32_t pfb; int ds, dt;
-    uint8_t flag;                     /* of the fragment just checked, for the per-pixel dump: 8 second pass outside its face's luxels, 32 by more than one, 16 single pass outside its cell (page: by more than one luxel) */   /* previous lit fragment: texel step per pixel along the span */   /* lit fragments (and those outside their cell) by cell kind and the face's texels per pixel */
-};
-static void gc_ck_write(gpu_t *g, uint32_t a)
-{
-    struct gc_lmck *k = g->gc_ck; if (!k) return;
-    uint32_t w = (a & 0x00ffffffu) >> 1;
-    k->stamp[w] = (uint32_t)g->st.flips + 1u; k->owner[w] = k->up_owner;
-}
-#define HLP_GC_UPLOAD_BYTE(g,a,v) ((g)->hlp_fast[(a) & 0x00ffffffu] = (v), gc_ck_write((g), (a)))
-#include "qsim_os30.c"
-void gpu_gc_lmck_enable(gpu_t *g, const char *logpath)
-{
-    struct gc_lmck *k = (struct gc_lmck *)calloc(1, sizeof *k); if (!k) return;
-    k->stamp = (uint32_t *)calloc(0x00800000u, 4); k->owner = (uint16_t *)malloc(0x00800000u * 2);
-    if (!k->stamp || !k->owner) { free(k); return; }
-    memset(k->owner, 0xff, 0x00800000u * 2); k->up_owner = 0xffff;
-    k->log = logpath ? fopen(logpath, "w") : NULL;
-    g->gc_ck = k;
-}
-/* The renderer reserved a new atlas (hlp_gc_info changed; called at the flip of the frame it happened in). */
-void gpu_gc_lmck_reserve(gpu_t *g, uint32_t page_rows, uint32_t arena_rows, uint32_t since_flips)
-{
-    struct gc_lmck *k = g->gc_ck; if (!k || k->labels) return;
-    k->page_rows = page_rows; k->arena_rows = arena_rows; k->since = since_flips + 1u; k->reserves++;
-}
-uint64_t gpu_gc_stale_served(const gpu_t *g) { return g->st.cov[COV_STALE_TEXEL]; }
-void gpu_gc_lmck_dump(const gpu_t *g, const char *path)
-{
-    const struct gc_lmck *k = g->gc_ck; if (!k || !k->labels) return;
-    FILE *f = fopen(path, "w"); if (!f) return;
-    fprintf(f, "kind,tpp_below,lit_px,outside_cell_px\n");
-    static const char *edge[12] = { "2", "4", "6", "8", "12", "16", "24", "32", "48", "96", "192", "inf" };
-    for (int kind = 1; kind <= 2; kind++) for (int b = 0; b < 12; b++)
-        fprintf(f, "%s,%s,%llu,%llu\n", kind == 1 ? "page" : "block", edge[b], (unsigned long long)k->hist[kind][b], (unsigned long long)k->hist_bad[kind][b]);
-    fclose(f);
-}
-const uint64_t *gpu_gc_lmck_counts(const gpu_t *g) { return g->gc_ck ? g->gc_ck->n : NULL; }
-void gpu_gc_poison_fast(gpu_t *g)
-{   /* recognisable garbage: saturated green / red luxels in 8-luxel stripes */
-    for (uint32_t a = 0; a < sizeof g->hlp_fast; a += 2) { uint16_t v = (a >> 4) & 1 ? 0xf800 : 0x07e0; g->hlp_fast[a] = (uint8_t)v; g->hlp_fast[a + 1] = (uint8_t)(v >> 8); }
-}
-static int gc_ck_label(gpu_t *g, uint32_t v)
-{
-    struct gc_lmck *k = g->gc_ck; unsigned top = v >> 24;
-    if (top == 0xda) { if (k) k->cell.aux = v & 0xffffffu; return 1; }   /* free-form label of the diagnostic ELF, logged with a violation */
-    if (top < 0xdc || top > 0xdf) return 0;
-    if (!k) return 1;
-    k->labels++;
-    switch (top) {
-    case 0xdc: k->page_rows = (v & 63u) * 128u; k->arena_rows = (v >> 6) & 0x1fffu; k->reserves++;
-               memset(k->stamp, 0, 0x00800000u * 4); memset(k->owner, 0xff, 0x00800000u * 2); k->since = 1; k->cell.valid = 0; break;
-    case 0xdd: k->cell.x0 = v & 511u; k->cell.y0 = (v >> 9) & 4095u; k->cell.kind = (v >> 21) & 3u; k->cell.valid = 0; break;
-    case 0xde: k->cell.w = (v & 511u) + 1u; k->cell.h = ((v >> 9) & 4095u) + 1u; k->cell.valid = (v >> 23) & 1u ? 1 : 2; break;
-    case 0xdf: if (v & (1u << 23)) k->up_owner = v & 0x1fffu; else k->cell.id = v & 0x1fffu; break;
-    }
-    return 1;
-}
-static void gc_ck_bad(gpu_t *g, int kind, uint32_t la, uint32_t lx, uint32_t ly, const pix_state_t *ps, int32_t s, int32_t t)
-{
-    struct gc_lmck *k = g->gc_ck; k->n[kind]++;
-    if (!k->log || k->logged[kind] >= 30000) return;
-    k->logged[kind]++;
-    static const char *nm[8] = { "", "OUTSIDE_ATLAS", "UNWRITTEN", "OUTSIDE_BLOCK", "OWNER", "STALE_LINE", "OUTSIDE_PAGE_RECT", "NO_CELL" };
-    uint32_t o = ADDR26(ps->fb - g->sp_fb_base); int32_t mj = (int32_t)g->hlp_tri[1], mn = (int32_t)g->hlp_tri[2];
-    int y = mj > 0 ? (int)(o / (uint32_t)mj) : -1, x = mj > 0 && mn > 0 ? (int)((o % (uint32_t)mj) / (uint32_t)mn) : -1;
-    uint32_t w = (la & 0x00ffffffu) >> 1;
-    fprintf(k->log, "%s flips=%llu px=%d,%d s=%d t=%d adds=%08x ctl=%02x base=%07x luxel=%u,%u addr=%07x value=%04x stamp=%u since=%u owner=%04x cell=%u,%u+%ux%u kind=%u id=%04x valid=%u atlas=%u+%u aux=%06x step=%d,%d\n",
-            nm[kind], (unsigned long long)g->st.flips, x, y, s >> 16, t >> 16, g->gc_lm[1], g->gc_lm[2], g->gc_lm[0] & 0x3fffffeu, lx, ly, la,
-            (unsigned)(g->hlp_fast[la & 0x00ffffffu] | g->hlp_fast[(la + 1) & 0x00ffffffu] << 8), k->stamp[w], k->since, k->owner[w],
-            k->cell.x0, k->cell.y0, k->cell.w, k->cell.h, k->cell.kind, k->cell.id, k->cell.valid, k->page_rows, k->arena_rows, k->cell.aux, k->ds, k->dt);
-}
-static void gc_ck_fragment(gpu_t *g, uint32_t la, int stale, const pix_state_t *ps, int32_t s, int32_t t)
-{
-    struct gc_lmck *k = g->gc_ck;
-    const uint32_t base = g->gc_lm[0] & 0x3fffffeu, pitch = g->gc_lm[2] & 15u;
-    const uint32_t rel = ((la - base) & 0x3ffffffu) >> 1, lx = rel & ((1u << pitch) - 1u), ly = rel >> pitch;
-    k->n[0]++; k->flag = 0;
-    if (ps->fb - k->pfb == (uint32_t)g->hlp_tri[2]) { k->ds = (s >> 16) - (k->ps >> 16); k->dt = (t >> 16) - (k->pt >> 16); } else { k->ds = k->dt = 9999; }
-    k->ps = s; k->pt = t; k->pfb = ps->fb;
-    if (stale) gc_ck_bad(g, 5, la, lx, ly, ps, s, t);
-    if (!k->reserves) return;
-    if (ly >= k->page_rows + k->arena_rows) { gc_ck_bad(g, 1, la, lx, ly, ps, s, t); return; }
-    const uint32_t w = (la & 0x00ffffffu) >> 1;
-    if (k->stamp[w] < k->since) gc_ck_bad(g, 2, la, lx, ly, ps, s, t);
-    if (!k->labels) return;
-    if (k->cell.valid != 1) { gc_ck_bad(g, 7, la, lx, ly, ps, s, t); return; }
-    static const unsigned edge[11] = { 2, 4, 6, 8, 12, 16, 24, 32, 48, 96, 192 };
-    unsigned hb = 0; while (hb < 11 && ((k->cell.aux & 0xfffffu) >> 4) >= edge[hb]) hb++;
-    k->hist[k->cell.kind == 2 ? 2 : 1][hb]++;
-    const int dx = (int)lx < (int)k->cell.x0 ? (int)k->cell.x0 - (int)lx : (int)lx >= (int)k->cell.x0 + k->cell.w ? (int)lx - (int)k->cell.x0 - k->cell.w + 1 : 0;
-    const int dy = (int)ly < (int)k->cell.y0 ? (int)k->cell.y0 - (int)ly : (int)ly >= (int)k->cell.y0 + k->cell.h ? (int)ly - (int)k->cell.y0 - k->cell.h + 1 : 0;
-    if (dx || dy) k->hist_bad[k->cell.kind == 2 ? 2 : 1][hb]++;
-    if (k->cell.kind == 2 ? (dx || dy) : (dx > 1 || dy > 1)) k->flag = 16;
-    if (k->cell.kind == 2) {
-        if (dx || dy) gc_ck_bad(g, 3, la, lx, ly, ps, s, t);
-        else if (k->owner[w] != k->cell.id) gc_ck_bad(g, 4, la, lx, ly, ps, s, t);
-    } else if (dx > 1 || dy > 1) gc_ck_bad(g, 6, la, lx, ly, ps, s, t);
-}
-
-/* ---- m23: fragment classes and the per-pixel dump used by the single-pass checker ----
- * A fragment is "lit" when the lightmap unit multiplies it (single pass) and
- * "pass2" when it belongs to the two-pass path's second pass (extended blend 4,
- * depth EQUAL, destination blend).  The dump keeps, per framebuffer pixel of
- * one frame, the last write of either class: luxel byte address in texture
- * memory, the luxel, the colour it multiplied and the colour written. */
-struct gc_pixdump {
-    uint32_t fb_base;                 /* framebuffer the records belong to */
-    uint32_t z_base; int32_t z_row, z_col; /* depth buffer of the last lit / second-pass draw: dumped to <path>.z at the end */
-    uint32_t lux_addr[320*240];       /* 0xffffffff = no lit/pass2 write */
-    uint16_t luxel[320*240], base[320*240], out[320*240];
-    uint8_t  cls[320*240];            /* 0 none, 1 single pass, 2 second pass, |4 overwritten later by another class-0 write; with the address checker and a diagnostic ELF also gc_lmck.flag (8, 16, 32) */
-    uint32_t face[320*240];           /* single pass: the unit's {t_add,s_add} (one value per face); second pass: texture base */
-    uint16_t nb[320*240][9];          /* second pass: the 3 x 3 luxels around the sampled one (rows t-1..t+1, columns s-1..s+1) */
-    /* Second-pass writes since the pixel's last first-pass write.  More than one = two faces with equal depth on
-     * a shared edge were both multiplied in (a two-pass artefact); base0 / nb0 belong to the first of them. */
-    uint8_t  p2n[320*240];
-    uint16_t base0[320*240], nb0[320*240][9];
-    int16_t  st[320*240][2];          /* unwrapped integer texture coordinate of the record's fragment (second pass: in luxels of its page) */
-    uint16_t tw[320*240][2];          /* wrap masks of the texture it sampled */
-};
-static int gc_lm_active(const gpu_t *g)
-{
-#ifdef HLP_QSIM_GC_LIGHTMAP_UNIT
-    return (g->hlp_pixel[0] & HLP_FRAGMENT_ENABLE) && (g->gc_lm[2] & 0x80) && !(g->hlp_alpha[1] & (1u << 20));
-#else
-    (void)g; return 0;
-#endif
-}
-static void gc_fragment(gpu_t *g, const span_ctx_t *c, const pix_state_t *ps, int32_t s, int32_t t)
-{
-    const unsigned control = g->hlp_pixel[0];
-    const int lit = gc_lm_active(g);
-    const int pass2 = !lit && (control & HLP_FRAGMENT_ENABLE) && (control & 7) == 4 && ((control >> 3) & 7) == 2 && (g->hlp_tri[6] & 2);
-    uint64_t w0 = g->st.pixels_written;
-    uint16_t dst = 0;
-    struct gc_pixdump *pd = g->gc_pd;
-    if (pd && pass2) dst = (uint16_t)(mem_peek(g, ADDR26(ps->fb)) | mem_peek(g, ADDR26(ps->fb + 1)) << 8);
-    g->gc_rd_n = 0;
-    const uint64_t stale0 = g->st.cov[COV_STALE_TEXEL];
-    hlp_os30_fragment(g, c, ps, s, t);
-    if (lit) g->st.gc_lit_src++; else if (pass2) g->st.gc_pass2_src++;
-    if (lit && g->gc_ck && g->gc_rd_n >= 4 && g->st.pixels_written != w0)
-        gc_ck_fragment(g, g->gc_rd_addr[g->gc_rd_n - 2], g->st.cov[COV_STALE_TEXEL] != stale0, ps, s, t);
-    if (pass2 && g->gc_ck && g->gc_ck->cell.kind == 3 && g->gc_ck->cell.valid == 1 && g->gc_rd_n >= 2 && g->st.pixels_written != w0 && c->tex_width) {
-        /* two passes: the luxel the lightmap pass sampled, against the face's own luxels in its page */
-        struct gc_lmck *k = g->gc_ck;
-        const uint32_t rel = ((g->gc_rd_addr[0] - c->tex_base) & 0x3ffffffu) >> 1, lx = rel % c->tex_width, ly = rel / c->tex_width;
-        const int dx = (int)lx < (int)k->cell.x0 ? (int)k->cell.x0 - (int)lx : (int)lx >= (int)k->cell.x0 + k->cell.w ? (int)lx - (int)k->cell.x0 - k->cell.w + 1 : 0;
-        const int dy = (int)ly < (int)k->cell.y0 ? (int)k->cell.y0 - (int)ly : (int)ly >= (int)k->cell.y0 + k->cell.h ? (int)ly - (int)k->cell.y0 - k->cell.h + 1 : 0;
-        k->n[8]++; if (dx || dy) k->n[9]++; if (dx > 1 || dy > 1) k->n[10]++;
-        k->flag = (dx || dy ? 8 : 0) | (dx > 1 || dy > 1 ? 32 : 0);
-    }
-    {   /* QSIM_GC_TRACEPIX=x,y: every fragment issued at that framebuffer pixel (stderr) */
-        static int tx = -2, ty; static unsigned long long tf0, tf1 = ~0ull;
-        if (tx == -2) { const char *e = getenv("QSIM_GC_TRACEPIX"); tx = -1; if (e) sscanf(e, "%d,%d", &tx, &ty); e = getenv("QSIM_GC_TRACEFRAMES"); if (e) sscanf(e, "%llu-%llu", &tf0, &tf1); }
-        if (tx >= 0 && g->st.flips >= tf0 && g->st.flips <= tf1) {
-            uint32_t o = ADDR26(ps->fb - g->sp_fb_base); int32_t mj = (int32_t)g->hlp_tri[1], mn = (int32_t)g->hlp_tri[2];
-            if (mj > 0 && mn > 0 && (int)(o / (uint32_t)mj) == ty && (int)((o % (uint32_t)mj) / (uint32_t)mn) == tx)
-                fprintf(stderr, "TRACEPIX flips=%llu fb=%07x wrote=%d lit=%d pass2=%d s=%d t=%d ctl=%08x alpha=%08x lm=%08x,%08x,%02x tri6=%08x tex=%07x w=%u rd=%u:%07x,%07x out=%04x\n",
-                        (unsigned long long)g->st.flips, ADDR26(g->sp_fb_base), g->st.pixels_written != w0, lit, pass2, s >> 16, t >> 16, control, g->hlp_alpha[1],
-                        g->gc_lm[0], g->gc_lm[1], g->gc_lm[2], g->hlp_tri[6], c->tex_base, c->tex_width, g->gc_rd_n, g->gc_rd_addr[0], g->gc_rd_n >= 4 ? g->gc_rd_addr[g->gc_rd_n - 2] : 0,
-                        (unsigned)(mem_peek(g, ADDR26(ps->fb)) | mem_peek(g, ADDR26(ps->fb + 1)) << 8));
-            if (mj > 0 && mn > 0 && (int)(o / (uint32_t)mj) == ty && (int)((o % (uint32_t)mj) / (uint32_t)mn) == tx) {
-                uint32_t za = ADDR26(g->hlp_tri[11] + (uint32_t)(ty * (int32_t)g->hlp_tri[12] + tx * (int32_t)g->hlp_tri[13]));
-                fprintf(stderr, "TRACEPIX   op=%02x zbuf_after=%04x zmode=%x depthfn=%u blend=%u tw=%u,%u masks=%x,%x clamp=%d,%d vcol_planes=%d,%d,%d\n", c->opcode,
-                        (unsigned)(mem_peek(g, za) | mem_peek(g, ADDR26(za + 1)) << 8), (g->hlp_tri[6] >> 24) & 15, (control >> 3) & 7, control & 7, c->tex_width, 0u, c->w_mask, c->h_mask, c->clamp_en0, c->clamp_en1,
-                        (int)(g->hlp_plane[0][0] >> 16), (int)(g->hlp_plane[1][0] >> 16), (int)(g->hlp_plane[2][0] >> 16));
-            }
-            if (g->gc_ck && (lit || pass2))
-                fprintf(stderr, "TRACEPIX   cell kind=%u %u,%u+%ux%u id=%04x aux=%06x\n", g->gc_ck->cell.kind, g->gc_ck->cell.x0, g->gc_ck->cell.y0, g->gc_ck->cell.w, g->gc_ck->cell.h, g->gc_ck->cell.id, g->gc_ck->cell.aux);
-        }
-    }
-    if (g->st.pixels_written == w0) return;
-    if (lit) g->st.gc_lit_px++; else if (pass2) { g->st.gc_pass2_px++; g->st.gc_pass2_tag[(g->gc_lm[1] >> 24) == 0xdbu ? g->gc_lm[1] & 15u : 0u]++; }
-    if (!pd) return;
-    uint32_t off = ADDR26(ps->fb - g->sp_fb_base);
-    int32_t maj = (int32_t)g->hlp_tri[1], mnr = (int32_t)g->hlp_tri[2];
-    if (maj <= 0 || mnr <= 0) return;
-    uint32_t y = off / (uint32_t)maj, x = (off % (uint32_t)maj) / (uint32_t)mnr;
-    if (x >= 320 || y >= 240) return;
-    uint32_t i = y * 320 + x;
-    if (pd->fb_base != ADDR26(g->sp_fb_base)) {   /* first write to another target: the dump follows the last one */
-        pd->fb_base = ADDR26(g->sp_fb_base);
-        memset(pd->lux_addr, 0xff, sizeof pd->lux_addr); memset(pd->cls, 0, sizeof pd->cls); memset(pd->p2n, 0, sizeof pd->p2n);
-    }
-    uint16_t out = (uint16_t)(mem_peek(g, ADDR26(ps->fb)) | mem_peek(g, ADDR26(ps->fb + 1)) << 8);
-    if (!lit && !pass2) { if (pd->cls[i]) pd->cls[i] |= 4; return; }
-    pd->z_base = g->hlp_tri[11]; pd->z_row = (int32_t)g->hlp_tri[12]; pd->z_col = (int32_t)g->hlp_tri[13];
-    uint32_t la = 0xffffffffu;
-    if (lit && g->gc_rd_n >= 4) la = g->gc_rd_addr[g->gc_rd_n - 2];
-    if (pass2 && g->gc_rd_n >= 2) la = g->gc_rd_addr[0];
-    pd->lux_addr[i] = la;
-    pd->luxel[i] = la == 0xffffffffu ? 0 : (uint16_t)(hlp_texture_read(g, la, 1) | hlp_texture_read(g, la + 1, 1) << 8);
-    const int chained = pass2 && (pd->cls[i] & 3) == 2 && !(pd->cls[i] & 4);
-    pd->st[i][0] = (int16_t)(s >> 16); pd->st[i][1] = (int16_t)(t >> 16); pd->tw[i][0] = c->w_mask; pd->tw[i][1] = c->h_mask;
-    pd->base[i] = dst; pd->out[i] = out; pd->cls[i] = (lit ? 1 : 2) | (g->gc_ck ? g->gc_ck->flag : 0);
-    if (g->gc_ck) g->gc_ck->flag = 0;
-    pd->face[i] = lit ? g->gc_lm[1] : c->tex_base;
-    if (pass2 && la != 0xffffffffu)
-        for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) {
-            uint32_t a = la + (uint32_t)(2 * dx) + (uint32_t)(2 * dy * (int)c->tex_width);
-            pd->nb[i][(dy + 1) * 3 + dx + 1] = (uint16_t)(hlp_texture_read(g, a, 1) | hlp_texture_read(g, a + 1, 1) << 8);
-        }
-    else memset(pd->nb[i], 0, sizeof pd->nb[i]);
-    if (!pass2) pd->p2n[i] = 0;
-    else if (chained) { if (pd->p2n[i] < 255) pd->p2n[i]++; }
-    else { pd->p2n[i] = 1; pd->base0[i] = dst; memcpy(pd->nb0[i], pd->nb[i], sizeof pd->nb0[i]); }
-}
-void gpu_gc_pixdump_begin(gpu_t *g)
-{
-    if (!g->gc_pd) g->gc_pd = (struct gc_pixdump *)malloc(sizeof *g->gc_pd);
-    if (!g->gc_pd) return;
-    g->gc_pd->fb_base = 0xffffffffu;
-    memset(g->gc_pd->lux_addr, 0xff, sizeof g->gc_pd->lux_addr); memset(g->gc_pd->cls, 0, sizeof g->gc_pd->cls); memset(g->gc_pd->p2n, 0, sizeof g->gc_pd->p2n);
-}
-int gpu_gc_pixdump_end(gpu_t *g, const char *path)
-{
-    struct gc_pixdump *pd = g->gc_pd; g->gc_pd = NULL;
-    if (!pd) return -1;
-    FILE *f = fopen(path, "wb");
-    if (f) {
-        fwrite(&pd->fb_base, 4, 1, f); fwrite(pd->lux_addr, 4, 320*240, f); fwrite(pd->luxel, 2, 320*240, f);
-        fwrite(pd->base, 2, 320*240, f); fwrite(pd->out, 2, 320*240, f); fwrite(pd->cls, 1, 320*240, f);
-        fwrite(pd->face, 4, 320*240, f); fwrite(pd->nb, 2, 320*240*9, f);
-        fwrite(pd->p2n, 1, 320*240, f); fwrite(pd->base0, 2, 320*240, f); fwrite(pd->nb0, 2, 320*240*9, f);
-        fwrite(pd->st, 2, 320*240*2, f); fwrite(pd->tw, 2, 320*240*2, f); fclose(f);
-    }
-    if (f && pd->z_row) {
-        char zp[8700]; snprintf(zp, sizeof zp, "%s.z", path); FILE *z = fopen(zp, "wb");
-        if (z) { for (int y = 0; y < 240; y++) for (int x = 0; x < 320; x++) { uint32_t a = ADDR26(pd->z_base + (uint32_t)(y * pd->z_row + x * pd->z_col)); uint16_t v = (uint16_t)(mem_peek(g, a) | mem_peek(g, ADDR26(a + 1)) << 8); fwrite(&v, 2, 1, z); } fclose(z); }
-    }
-    free(pd);
-    return f ? 0 : -1;
-}
-
 static void exec_command(gpu_t *g, uint32_t hdr, const uint32_t *p)
 {
     uint8_t op = (uint8_t)(hdr >> 24);
@@ -1218,13 +916,6 @@ static void exec_command(gpu_t *g, uint32_t hdr, const uint32_t *p)
     g->st.cmd_count[op]++;
     g->st.cmd_words[op] += n;
 
-    /* A core without the gc commands drains them as unknown opcodes. */
-    if (op == 0x67 && !g->cfg.gc_tex_upload) { g->st.cmd_nop[op]++; return; }
-    if (op == 0x66 && !g->cfg.gc_lightmap) { g->st.cmd_nop[op]++; return; }
-    if (op == 0x67 && n >= 2)                 /* the command moves the MMIO upload pointer too (gpu_core.v gc_up_setptr/kick) */
-        g->hlp_fast_upload = ((p[0] & 0x00fffffcu) + 4u * (n - 1u)) & 0x00ffffffu;
-    if (op == 0x66 && n == 1 && gc_ck_label(g, p[0])) return;   /* diagnostic label: not a state change */
-    if (hlp_os30_command(g, op, p, n)) return;
     switch (op) {
     case CMD_FENCE:
         if (n >= 1) g->pending_fence_token = p[0];
@@ -1256,10 +947,7 @@ static void exec_command(gpu_t *g, uint32_t hdr, const uint32_t *p)
     case CMD_PARAM_SPAN_LIST:
         g->compact_direct = g->cfg.compact_span && n <= 32;
         if (n >= 11 && n <= 32 && (n - 4) % 7) COV(g, COV_COMPACT_ODD_SIZE);
-        if (n < (g->cfg.compact_span ? 11u : 33u) || (n >= 33 && !g->cfg.param_span_list)) {
-            g->st.cmd_nop[op]++;             /* CMDCLS_NONE: drained, no writes */
-            return;
-        }
+        if (n < (g->cfg.compact_span ? 11u : 33u)) { g->st.cmd_nop[op]++; return; }
         if (n >= 33) {
             for (unsigned i = 0; i < 29; i++) g->cont_hdr[i] = p[i];
             g->cont_hdr_valid = 1;
@@ -1324,41 +1012,6 @@ void gpu_default_config(gpu_config_t *cfg)
     cfg->command_dma = 0;
     cfg->tex_cache = 1;
     cfg->emulate_span_cont = 0;
-    cfg->param_span_list = 1;
-    /* A staged core's profile (tools/build_qsim.py --core): what gpu_core.v
-     * leaves out drains as CMDCLS_NONE, exactly as on that core. */
-#ifdef HLP_QSIM_CORE_NO_PARAM_SPAN_LIST
-    cfg->param_span_list = 0;
-#endif
-#ifdef HLP_QSIM_CORE_NO_COMPACT_SPAN
-    cfg->compact_span = 0;
-#endif
-#ifdef HLP_QSIM_CORE_NO_COLUMN_LIST
-    cfg->column_list = 0;
-#endif
-#ifdef HLP_QSIM_CORE_NO_TRANSLUC
-    cfg->transluc = 0;
-#endif
-#ifdef HLP_QSIM_CORE_NO_PALETTE
-    cfg->palette = 0;
-#endif
-#ifdef HLP_QSIM_CORE_NO_PARAM_Q29
-    cfg->param_q29 = 0;
-#endif
-#ifdef HLP_QSIM_GC_NO_MIRROR
-    cfg->no_mirror = 1;
-#endif
-#ifdef HLP_QSIM_GC_TRUECOLOR_ONLY
-    cfg->truecolor_only = 1;
-#endif
-    /* gc co-design commands (GPU_STATUS bits 18 / 19).  QSIM_GC_NO_UPLOAD_CMD=1 and
-     * QSIM_GC_NO_LIGHTMAP=1 model a core without them (same ELF, old paths). */
-#ifdef HLP_QSIM_GC_TEX_UPLOAD_CMD
-    { const char *e = getenv("QSIM_GC_NO_UPLOAD_CMD"); cfg->gc_tex_upload = !(e && atoi(e)); }
-#endif
-#ifdef HLP_QSIM_GC_LIGHTMAP_UNIT
-    { const char *e = getenv("QSIM_GC_NO_LIGHTMAP"); cfg->gc_lightmap = !(e && atoi(e)); }
-#endif
 }
 
 gpu_t *gpu_create(const gpu_config_t *cfg, const gpu_mem_if_t *mem)
@@ -1598,7 +1251,6 @@ void gpu_mmio_write(gpu_t *g, uint32_t offset, uint32_t value)
     switch (offset & 0x3C) {
     case 0x00: {                                          /* GPU_CTRL */
         uint8_t mode = g->cpu_ring_mode;
-        if(value&6){g->hlp_offset_enabled=0;g->hlp_offset_factor=0;g->hlp_offset_units=0;g->hlp_offset_result=0;memset(g->hlp_alpha,0,sizeof g->hlp_alpha);memset(g->gc_lm,0,sizeof g->gc_lm);memset(g->hlp_pixel,0,sizeof g->hlp_pixel);g->hlp_depth_bias=0;g->hlp_fog_loaded=0;}
         if (value & 2) {                                  /* soft reset drops a partial command */
             g->pend_n = 0;
             g->sp_q29_shift = 0;
@@ -1638,29 +1290,6 @@ void gpu_mmio_write(gpu_t *g, uint32_t offset, uint32_t value)
             }
         }
         break;
-    case 0x08:
-        if (g->q_head != g->q_tail || g->pend_n || g->ring_staged)
-            g->st.fast_unsafe_uploads++;
-        g->hlp_fast_upload = (value << 2) & 0x00ffffffu;
-        break;
-    case 0x38:
-        g->st.gc_mmio_route_writes++;
-        if (g->hlp_fast_enabled != (value & 1)) {
-            g->st.fast_domain_switches++;
-            if (g->q_head != g->q_tail || g->pend_n || g->ring_staged)
-                g->st.fast_unsafe_switches++;
-        }
-        g->hlp_fast_enabled = value & 1;
-        break;
-    case 0x3C:
-        g->st.gc_mmio_up_words++;
-        for (unsigned i = 0; i < 4; i++)
-            { g->hlp_fast[(g->hlp_fast_upload + i) & 0x00ffffffu] = value >> (8*i); gc_ck_write(g, g->hlp_fast_upload + i); }
-        g->hlp_fast_upload = (g->hlp_fast_upload + 4) & 0x00ffffffu;
-        g->st.fast_upload_bytes += 4;
-        if (g->hlp_fast_upload > g->st.fast_high_water)
-            g->st.fast_high_water = g->hlp_fast_upload;
-        break;
     case 0x0C: g->dma_src = ADDR26(value); break;
     case 0x1C: g->dma_len = value & 0x1FFF; break;
     case 0x2C:
@@ -1689,8 +1318,6 @@ void gpu_mmio_write(gpu_t *g, uint32_t offset, uint32_t value)
         }
         break;
     case 0x28:                                            /* GPU_TEX_FLUSH */
-        if (g->q_head != g->q_tail || g->pend_n || g->ring_staged)
-            g->st.unsafe_tex_flushes++;
         cache_flush(g);
         g->st.tex_flushes++;
         break;
@@ -1716,7 +1343,7 @@ uint32_t gpu_mmio_read(gpu_t *g, uint32_t offset)
     }
     case 0x14: {
         int empty = g->q_head == g->q_tail;                /* no side effects: not a drain point */
-        return (g->cfg.gc_tex_upload ? 1u<<18 : 0) | (g->cfg.gc_lightmap ? 1u<<19 : 0) | (1u<<17) | (1u<<16) | (1u<<15) | (1u<<14) | (1u<<13) | (1u<<12) | (1u<<10) | (1u<<11) | (empty ? 0x2u : 0x1u)                       /* ring_empty / busy */
+        return (empty ? 0x2u : 0x1u)                       /* ring_empty / busy */
              | (g->cfg.cpu_ring ? 0x80u : 0)
              | ((g->cfg.cpu_ring && g->cpu_ring_mode) ? 0x100u : 0)
              | ((g->cfg.cpu_ring && g->cpu_ring_overflow) ? 0x200u : 0);
@@ -1774,23 +1401,4 @@ void gpu_print_stats(const gpu_t *g, FILE *f)
             (unsigned long long)s->clear_rects, (unsigned long long)s->clear_bytes,
             (unsigned long long)s->fences, (unsigned long long)s->flips,
             (unsigned long long)s->tex_flushes, (unsigned long long)s->ring_overflows);
-}
-
-
-/* ---- gc capture support (gc_model): dump fast-texture image + sticky state ---- */
-void gpu_gcap_dump(gpu_t *g, const char *dir)
-{
-    char p[4300]; FILE *f;
-    snprintf(p,sizeof p,"%s/cram1.bin",dir); f=fopen(p,"wb");
-    if(f){fwrite(g->hlp_fast,1,sizeof g->hlp_fast,f);fclose(f);}
-    snprintf(p,sizeof p,"%s/state.bin",dir); f=fopen(p,"wb");
-    if(!f)return;
-    uint32_t hdr[8]={0x47435354u,g->hlp_fast_enabled,g->hlp_fast_upload,g->hlp_valid,
-                     (uint32_t)g->hlp_offset_enabled,g->hlp_fog_loaded,g->fence_reached,g->ring_wr_addr};
-    fwrite(hdr,4,8,f);
-    fwrite(g->hlp_tri,4,17,f); fwrite(g->hlp_object,4,26,f); fwrite(g->hlp_pixel,4,3,f);
-    fwrite(g->hlp_fog_lut,4,512,f); fwrite(g->hlp_alpha,4,2,f);
-    int32_t o[3]={g->hlp_depth_bias,g->hlp_offset_factor,g->hlp_offset_units}; fwrite(o,4,3,f);
-    fwrite(g->gc_lm,4,3,f);     /* m23: lightmap unit (0x66) state; older captures end before this */
-    fclose(f);
 }

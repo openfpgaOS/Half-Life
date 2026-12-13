@@ -65,7 +65,7 @@ class CoreProfileTests(unittest.TestCase):
         self.assertNotIn("HLP_QSIM_GC_NO_MIRROR", build_qsim.core_defines([m for m in OS30_097 if m != "GC_NO_MIRROR"]))
 
     def test_variant_sources(self):
-        source = ROOT / "tools/qsim"
+        source = ROOT / "src/halflife/tools/qsim"
         files = {p.name: p.read_text() for p in sorted({*source.glob("*.c"), *source.glob("*.h"), source / "Makefile"})}
         features = build_qsim.core_features(OS30_097)
         built, edits = build_qsim.derive(files, features, build_qsim.core_defines(OS30_097),

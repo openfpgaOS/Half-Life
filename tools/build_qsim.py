@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Build an isolated qsim variant from the vendored Half-Life frame model.
 
-tools/qsim is the frame model used for the Half-Life performance and
-pixel-exact work (see tools/qsim/README.md for its provenance). Its env.c
+src/halflife/tools/qsim is the frame model used for the Half-Life performance and
+pixel-exact work (see src/halflife/tools/qsim/README.md for its provenance). Its env.c
 already carries the Pocket observation services this script used to patch in
 (CPU flip recording, framebuffer clean, RGB565 capture, clock_gettime64,
 idle hook, async files, audio streams, the hardware mixer, NV files, CRAM0
@@ -45,7 +45,7 @@ CAPS_OS30 = "0x2417E75Bu"      # os30 without the fast texture bank
 CAPS_OS25 = "0x01A7E35Bu"      # the reference os25 environment
 TEX_WINDOW = "ENV_GPU_BASE, 0x01000000u, 1,"
 STATUS_OS30 = "(1u<<10) | (1u<<11) | "
-# Files the Half-Life tree keeps outside tools/qsim, installed under the
+# Files the Half-Life tree keeps outside src/halflife/tools/qsim, installed under the
 # names env.c/gpu.c include.
 INSTALLED = {
     "pocket_test_support.c": "tools/qsim_support.c",
@@ -290,7 +290,7 @@ def derive(files, features, gc, hw_features=None, cpu_hz=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--source", type=Path, default=ROOT / "tools/qsim")
+    parser.add_argument("--source", type=Path, default=ROOT / "src/halflife/tools/qsim")
     parser.add_argument("--core", type=Path,
                         help="staged Half-Life core project: model exactly its GPU profile (replaces the feature flags)")
     parser.add_argument("--os30", action="store_true", help="isolated functional RGB565 triangle model (not GPU timing)")
@@ -337,7 +337,7 @@ def main():
         missing = [m for m in markers if m not in vendored.get(name, "")]
         if missing:
             raise SystemExit(f"{source} is not the vendored Half-Life frame model ({name} lacks {missing[0]!r}); "
-                             "see tools/qsim/README.md")
+                             "see src/halflife/tools/qsim/README.md")
     clash = sorted(set(vendored) & set(INSTALLED))
     if clash:
         raise SystemExit(f"{source} carries files this script installs from the Half-Life tree: {clash}")

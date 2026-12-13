@@ -153,10 +153,6 @@ struct qsim_cpu {
     qsim_env env;
     int      stop_req;
     int      async;              /* something changed: re-check stop/irq */
-    /* m1: one-word store watch (SDRAM offset; 0xffffffff = off).  Called after
-     * a 32-bit store to that word with the stored value. */
-    uint32_t watch_off;
-    void   (*watch)(void *ctx, qsim_cpu *cpu, uint32_t val);
     int      in_run;             /* inside qsim_run (host MXCSR owned by qsim) */
     int      run_reason;
     uint8_t  trap_len;           /* length of the trapping instruction (0 = fetch) */

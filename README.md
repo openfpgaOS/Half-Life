@@ -1943,8 +1943,8 @@ can clone missing checkouts when networking is available.
 
 `Source/halflife-engine-source.zip` inside the distribution includes sources, the
 frozen SDK, runtime and notices. `make -C src/halflife game` works from that archive without Git.
-Simulator source is included under `tools/qsim`: the frame model used for the
-performance and pixel-exact work (provenance in `tools/qsim/README.md`).
+Simulator source is included under `src/halflife/tools/qsim`: the frame model used for the
+performance and pixel-exact work (provenance in `src/halflife/tools/qsim/README.md`).
 `tools/build_qsim.py` builds its variants and installs the `tools/qsim_*.c` model
 files; `--core build/halflife-core` models exactly the staged core's GPU
 profile (caps word, clock, gc and lean os30 decode), which is how

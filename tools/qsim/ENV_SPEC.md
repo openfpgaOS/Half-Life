@@ -15,9 +15,6 @@ real, complete app is the only honest way to pin down which parts of the
 kernel an app actually depends on. So the worked examples, the §7 workload
 recipe and the §8 CPU-written-pixel list are Quake's. Read them as "here is
 one app exercising this contract", not as "the contract is about Quake".
-§12 (at the end) lists what the Half-Life frame model in this directory
-adds: the os30 caps, the services and interrupt Half-Life uses, and the GPU
-extensions.
 Another app that boots under qsim uses the same loader, the same 106-entry
 service table, the same ecalls and the same GPU MMIO; what it supplies of its
 own is an **app profile** (`app.h`, `tools/qsim/apps/<app>/<app>.app`): its
@@ -890,10 +887,6 @@ callback or SIGALRM. None of these write app memory. The emulator runs with no
 interrupts. (A cache model could optionally add periodic kernel D-cache
 pollution.)
 
-(Half-Life frame model: an app that registers a timer callback, as SDK 0.9.7
-does for its software command queue, gets it as a 1 kHz machine timer
-interrupt; see §12.)
-
 ---------------------------------------------------------------------------
 
 ## 8. Where pixels and depth are written directly by the CPU (Quake)
@@ -1019,96 +1012,3 @@ implementation is in `env.c`, and README "Integrated tool" has the details.
 * **§8 z-buffer at the flip:** `R_RenderView` queues the z `CLEAR_RECT` for the next frame *before* `VID_Update`'s `CMD_FLIP` (r_main.c:1217). The z-buffer is therefore always zero at the flip. Snapshot depth just before that clear executes.
 * **§7.3 console text:** the `Exe: __TIME__ __DATE__` line (host.c:984) is visible on the console in the first ~12 flips. qsim normalizes it in the loaded image.
 * **§4.3 particles:** `r_drawparticles` defaults to 0 in this port (r_main.c:134), so `D_DrawParticle` never runs.
-
----------------------------------------------------------------------------
-
-## 12. Half-Life frame model additions
-
-The Half-Life copy of qsim (README.md, "Provenance") runs the Half-Life
-openfpgaOS port on the os30 core with its Half-Life GPU profile. Everything in
-§1–§11 still holds except where this section says otherwise. Implementation:
-`env.c`, `m1_ext.c`, `m23_ext.c`, `gpu.c` and the installed model files
-(`tools/qsim_*.c` in the Half-Life repository).
-
-### 12.1 Capabilities [SRC caps_table.c, variants/os30.mk; CHOICE]
-
-* `hw_features`: with `tools/build_qsim.py --core`, the value the core's
-  `axi_periph_slave.v` `HW_FEATURES_RESOLVED` register holds for the
-  parameters os30 `core_top.v` derives from its macros; the kernel copies it
-  unchanged (`caps_table.c`). Core 0.9.7 (the SDK 0.9.10 os30): `0x23136753`
-  = mixer, HW mixer, span, MIDI, FPU, save slots, vertex colour (10),
-  perspective (13), fragment pipeline (14), param-span z (16/17), vertex
-  triangles (20), SAVE_DT_WORD (24), fast textures (25), clip load (29); not
-  param-span lists (15), Q29 scale (18), the matrix front-end (26), the
-  combiner (27), lighting (30), analogizer or link. Explicit feature flags keep
-  the older words: `0x2617E75B` (os30 with the bank), `0x2417E75B` (without),
-  `0x01A7E35B` (os25, no `--os30`).
-* `cpu_freq_hz`: the core's clock (`INCLUDE_CLK95`: 95 MHz) with `--core`,
-  otherwise 100 MHz. The modelled CPU clock, timer tick and `--device-clock`
-  stay at their 100 MHz definitions.
-* The texture bank window after `gpu_base` (`tex_fast_size`) is 16 MiB
-  (`0x01000000`) when bit 25 is set, 0 otherwise.
-* GPU_STATUS (MMIO 0x14) adds bits 10/11 (os30 triangle and geometry
-  commands), 12–17 (Half-Life fragment, alpha, wide vertices, polygon offset,
-  fan fetch, indexed fetch) and 18/19 (gc 0x67 texture upload, 0x66 lightmap
-  unit), matching `gpu_core.v`'s compact status word for the staged profile.
-
-### 12.2 Services and ecalls beyond §3.2 [SRC services_table.c, syscall.c]
-
-| index | service | emulation |
-|---|---|---|
-| 5 | video_set_palette(index, rgb) | one palette entry (0x00RRGGBB) |
-| 14 | input_poll | latches player 1's scripted pad (`--input-script`) and its edges |
-| 15 | input_get_state(player, out) | the latched state for player 0; other players absent (zero) |
-| 16 | input_poll_p0 | poll, then player 1's state |
-| 18, 21 | mixer_init, mixer_stop_all | hardware mixer model (`qsim_mixer.c`); init restores group and master volume 255 |
-| 57, 58 | mixer_set_group_volume, mixer_set_master_volume | voice target x (group x master >> 8) >> 8, as `audio_mixer` composes it |
-| 43 | timer_set_callback(fn, hz) | arms the callback as a periodic machine timer interrupt (12.3); the kernel pins the rate at 1 kHz, so `hz` only enables it |
-| 44 | timer_stop | disarms it |
-| 45, 46 | timer_get_us, timer_get_ms | the virtual clock (§7.4); spin detection is keyed on the caller (`ra`) |
-| 51 | video_set_vsync_callback | accepted; no vblank interrupt is delivered |
-| 59–62 | audio_stream_open/write/ready/close | resampled mono stream into the §3.4 ring |
-| 73, 75–90 | mixer handle services | after `hal/mixer.c`: group-ordered allocation (MUSIC low to high, others high to low) with priority stealing, generation handles validated against the kernel's active set (an ended one-shot stays in it until reaped), volume/pan shadows with the kernel's pan tables, rate in Hz or 16.16, L/R targets, per-voice ramp step (VOL_RATE), bidirectional loops a no-op |
-| 91 | mixer_poll_ended_h(out, max) | the kernel's 64-entry queue of ended one-shot handles (reaped by alloc, handle_active, set_loop_h and this call); with no buffer, the number pending |
-| 71, 72, 74 | mixer_play_h, mixer_play_8bit_h, mixer_retrigger_h | not modelled: the run stops |
-| 104 | file_set_idle_hook | accepted; blocking reads complete without a wait interval, so the hook is never called |
-| 105 | input_is_docked | 0 |
-| vendor ecall, fid 0–2 | async data-slot read start/poll/busy | completes on the first poll (no SD latency) and then runs the completion callback, as the kernel does, before returning to the app |
-| syscall 403 | clock_gettime64 | the virtual clock |
-
-NV files live in `--nv-dir`. CRAM0 belongs to the data bridge while an NV
-file is open; guest accesses then fault, as on the device. With
-`EXCLUDE_OS30_RAW_LOAD` the geometry region (0x4Bxxxxxx) reads zero and
-ignores writes; other unmapped MMIO is an access fault.
-
-### 12.3 Timer interrupt [SRC services_table.c, start.S; CHOICE]
-
-Apps run in machine mode with `mstatus.MIE` set. qsim has no guest kernel:
-while a callback is armed, `mtvec` points at a hook address and `mie.MTIE`
-is set. Every 100 000 modelled CPU cycles (instructions without `--profile`)
-the timer becomes pending; the guest masks it with `csrrci`/`csrrsi` on
-`mstatus` as on the device. Taking it saves the integer and FP registers,
-charges 300 cycles of kernel entry/exit, calls the callback on a fresh
-256-byte stack frame and restores everything on return (`mret`). It is not
-taken while an async-read completion callback runs. `QSIM_TIMER_*` change the
-period, randomize it or switch the interrupt off.
-
-### 12.4 GPU model
-
-`gpu.c` with `qsim_os30.c` models the os30 vertex triangle path and the
-Half-Life fragment unit (fog, depth functions, polygon offset, alpha plane and
-test, wide vertices, fan and indexed command-list fetch), the fast texture
-bank (MMIO 0x08/0x38/0x3C) and, with the gc defines, the gc co-design core:
-fog and depth bias drain, every alpha function is GREATER, 0x67 uploads into
-the texture bank and 0x66 multiplies by a lightmap. It is a functional model:
-command results are exact, timing is not modelled.
-
-The decode follows the core profile (`gpu_config_t`): without
-`INCLUDE_PARAM_SPAN_LIST`/`INCLUDE_COMPACT_SPAN`/`INCLUDE_COLUMN_LIST`, 0x48
-and 0x4C drain without writes; any 0x48 of 11+ words, 0x4C of 9–24 words or
-0x49 of 36 words still invalidates the sticky 0x4A state (`gpu_core.v`'s
-staging contract). `GC_NO_MIRROR` ties the mirror bits to 0;
-`GC_TRUECOLOR_ONLY` draws 0x4E in RGB565 even when the surface's truecolor
-flag (0x4A word 6 bit 7) is clear. 0x4B (`GC_NO_VERT_TRI_CI`), 0x49, 0x4D,
-0x4F, 0x51–0x53, 0x55 and 0x57 drain. The 19-word combiner form of 0x4E is
-not modelled (cores without `INCLUDE_COMBINE` do not advertise it).

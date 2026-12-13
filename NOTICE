@@ -36,10 +36,10 @@ The platform diagnostic ZIP contains no engine or Half-Life game-module binary.
 Half-Life game data, trademarks and characters belong to their respective
 owners. No commercial game data is included.
 
-qsim (tools/qsim) is the openfpgaSDK simulator extended into the Half-Life frame
+qsim (src/halflife/tools/qsim) is the openfpgaSDK simulator extended into the Half-Life frame
 model; it is used for testing only and is not part of the Pocket package. Its
-Apache-2.0 notices are preserved in tools/qsim and every build/qsim-* directory;
-tools/qsim/REUSE.toml records the copyright of the two files without a header.
+Apache-2.0 notices are preserved in src/halflife/tools/qsim and every build/qsim-* directory;
+src/halflife/tools/qsim/REUSE.toml records the copyright of the two files without a header.
 Each build records its variant patch and input hashes in source-receipt.json.
 
 The experimental native renderer in src/renderer/gpu adapts the local Quake II

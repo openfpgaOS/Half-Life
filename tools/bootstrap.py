@@ -104,8 +104,8 @@ def main():
     for directory in ("src/sdk", "src/apps", "dist/sdk"):
         paths += list((source / directory).rglob("*"))
     paths += list((source / "scripts").glob("*.sh"))
-    # tools/qsim is not imported: the port keeps its own frame model there
-    # (tools/qsim/README.md), which the SDK's simulator would overwrite.
+    # The port's own frame model is src/halflife/tools/qsim (its README.md);
+    # the root tools/qsim is the SDK's simulator and is not used by this port.
     for directory in ("src/tools/phdp",):
         paths += [p for p in (source / directory).iterdir()
                   if p.name in ("Makefile", "REUSE.toml") or p.suffix in (".c", ".h", ".md")]
@@ -129,7 +129,7 @@ def main():
                "qualification": "SDK provenance; Half-Life hardware performance requires device testing"}
     (ROOT / "vendor/reference.json").write_text(json.dumps(receipt, indent=2) + "\n")
     # vendor/sdk-publish.json records the port's own FPGA publish; keep it.
-    (ROOT / "src/sdk/.imported").write_text(commit + "\n")
+    (ROOT / "src/halflife/.sdk-imported").write_text(commit + "\n")
     print(f"Copied {len(hashes)} SDK/runtime files from {source}")
 
 

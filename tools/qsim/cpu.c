@@ -30,7 +30,6 @@ static const uint8_t op_class_tab[QOP_COUNT] = {
     QSIM_OPS(QSIM_X_CLS)
 #undef QSIM_X_CLS
 };
-const char *vxr_opname(unsigned h);
 static const char *const op_name_tab[QOP_COUNT] = {
 #define QSIM_X_NAME(n, c) #n,
     QSIM_OPS(QSIM_X_NAME)
@@ -55,7 +54,6 @@ qsim_cpu *qsim_cpu_new(const qsim_config *cfg)
     if (!cfg) cfg = &def;
     qsim_cpu *cpu = calloc(1, sizeof *cpu);
     if (!cpu) return NULL;
-    cpu->watch_off = 0xffffffffu;   /* m1: store watch off */
     cpu->sdram_base = cfg->sdram_base ? cfg->sdram_base : def.sdram_base;
     cpu->sdram_size = (cfg->sdram_size ? cfg->sdram_size : def.sdram_size) & ~1u;
     cpu->bram_size  = (cfg->bram_size ? cfg->bram_size : def.bram_size) & ~1u;
@@ -904,5 +902,3 @@ int qsim_run(qsim_cpu *cpu, uint64_t max_insns)
     cpu->run_reason = reason;
     return reason;
 }
-
-const char *vxr_opname(unsigned h) { return h < QOP_COUNT ? op_name_tab[h] : "?"; }

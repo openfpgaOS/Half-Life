@@ -74,29 +74,17 @@ static const param_doc param_docs[] = {
     PD(io_sdram_uc_extra, "GUESS = sdram_setup + one word: 0x5xxxxxxx uncached alias goes through LSU p_axi (GEN:59-60)"),
     PD(misaligned_trap_cycles, "GUESS: LsuPlugin.scala:571,829-832 raise mcause 4/6; kernel/misaligned.c emulates (trap entry+decode+access+mret)"),
     PD(sdram_row_track, "1 = model per-bank open row for CPU traffic only (GPU/audio contention not modeled)"),
-    PD(pen_btbw, "mr"), PD(pen_jal_static, "mr"), PD(static_btfn, "mr"), PD(pen_jalr_extra, "mr"), PD(st_late, "mr"),
-    PD(late_slack, "mr"), PD(pen_w2r, "mr"), PD(dc_redo_hz, "mr"), PD(lat_shift, "mr"), PD(pen_csr, "mr"),
-    PD(l0_entries, "mr"), PD(l0_policy, "mr"), PD(pen_l0_miss, "mr"), PD(fq_parcels, "mr"), PD(ic_skew, "mr"), PD(ic_w32, "mr"), PD(ic_ways1, "mr: 1 = shifts are not late-capable"),
 };
 
-unsigned vxr_cur_h; uint64_t vxr_icnt, vxr_cons[QDEP_COUNT][512], vxr_cons_n[QDEP_COUNT][512];
-uint64_t vxr_w2r[4], vxr_alias_ld, vxr_alias_st, vxr_sameset_ld, vxr_sameset_st, vxr_ophist[512];
-uint32_t vxr_st_word[2] = {0xffffffffu, 0xffffffffu}; uint64_t vxr_st_i[2];
-uint32_t vxr_rf_line = 0xffffffffu; uint64_t vxr_rf_end;
-const char *vxr_opname(unsigned h);
-static void vxr_overrides(qsim_model_params *p);
-static int getenv_nosb; static uint64_t vxr_btbw;
-int vxr_late; uint64_t vxr_late_pending, vxr_late_used, vxr_late_brx; uint8_t vxr_cls[512];
-uint64_t vxr_alias_win, vxr_alias_rem; uint32_t vxr_win_flag;
 void qsim_model_default_params(qsim_model_params *p)
 {
     memset(p, 0, sizeof *p);
-    p->ic_sets = 512; p->ic_ways = 2; p->ic_line = 64;
-    p->ic_nl_prefetch = 0; p->pen_prefetch_cmd = 1; p->ic_redo = 4;
-    p->dc_sets = 512; p->dc_ways = 2; p->dc_line = 64;
-    p->sb_slots = 1; p->sb_ops = 4; p->dc_redo = 9;
-    p->btb_sets = 1024; p->btb_hash_bits = 16;
-    p->gshare_counters = 16384; p->gshare_hist_bits = 12; p->ras_depth = 8;
+    p->ic_sets = 256; p->ic_ways = 2; p->ic_line = 64;
+    p->ic_nl_prefetch = 1; p->pen_prefetch_cmd = 1; p->ic_redo = 4;
+    p->dc_sets = 1024; p->dc_ways = 2; p->dc_line = 64;
+    p->sb_slots = 2; p->sb_ops = 16; p->dc_redo = 9;
+    p->btb_sets = 256; p->btb_hash_bits = 16;
+    p->gshare_counters = 4096; p->gshare_hist_bits = 12; p->ras_depth = 8;
     p->pen_btb_taken = 2; p->pen_mispredict = 8;
     p->lat_zero = 0;
     p->lat_load = 2; p->lat_mul = 2; p->lat_div = 1; p->lat_csr = 1;
@@ -110,50 +98,7 @@ void qsim_model_default_params(qsim_model_params *p)
     p->io_access_base = 3; p->io_bram_extra = 1; p->io_mmio_extra = 2; p->io_cram_extra = 10;
     p->io_sdram_uc_extra = 13; p->misaligned_trap_cycles = 400;
     p->sdram_row_track = 1;
-    p->late_slack = 2; p->dc_redo_hz = 999; p->pen_l0_miss = 1;
-    {   /* QSIM_SDRAM_MHZ / QSIM_SDRAM_CDC: rescale the SDRAM-clock part of the
-         * memory model (CPU stays at 100 MHz).  setup = 4 fabric CPU cycles +
-         * 7 SDRAM cycles (dispatch 2, CL3, first word 2); 2 SDRAM cycles per
-         * 32-bit word (16-bit bus); row miss tRP+ACT+tRCD = 5 SDRAM cycles at
-         * 100 MHz, 7 at >100 MHz (18 ns tRP/tRCD); write setup 4 + 4. */
-        const char *e = getenv("QSIM_SDRAM_MHZ"), *c = getenv("QSIM_SDRAM_CDC");
-        double mhz = e ? atof(e) : 100.0, cdc = c ? atof(c) : 0.0, r = 100.0 / mhz;
-        p->sd_setup_m = (unsigned)((4.0 + cdc) * 1000 + 7.0 * r * 1000 + 0.5);
-        p->sd_pw_m    = (unsigned)(2.0 * r * 1000 + 0.5);
-        p->sd_row_m   = (unsigned)((mhz > 100.5 ? 7.0 : 5.0) * r * 1000 + 0.5);
-        p->sd_wr_m    = (unsigned)((4.0 + cdc) * 1000 + 4.0 * r * 1000 + 0.5);
-        p->io_sdram_uc_extra = (p->sd_setup_m + p->sd_pw_m + 500) / 1000;
-        if (e || c) fprintf(stderr, "qsim: SDRAM %.1f MHz cdc %.1f: setup %u pw %u row %u wr %u (milli) uc %u\n",
-                            mhz, cdc, p->sd_setup_m, p->sd_pw_m, p->sd_row_m, p->sd_wr_m, p->io_sdram_uc_extra);
-    }
     p->sd_base = 0x10000000u; p->sd_size = 64u << 20; p->bram_size = 0x8000; p->sd_alias_base = 0x50000000u;
-    vxr_overrides(p);
-}
-
-static void vxr_overrides(qsim_model_params *p)
-{
-    getenv_nosb = getenv("QSIM_NOSB") != NULL;
-    vxr_late = getenv("QSIM_LATEALU") != NULL;
-    for (unsigned hh = 0; hh < 512; hh++) {
-        const char *n = vxr_opname(hh); vxr_cls[hh] = 0;
-        static const char *alu[] = {"ADDI","SLTI","SLTIU","XORI","ORI","ANDI","SLLI","SRLI","SRAI","ADD","SUB","SLL","SLT","SLTU","XOR","SRL","SRA","OR","AND",0};
-        static const char *br[] = {"BEQ","BNE","BLT","BGE","BLTU","BGEU","BFAR",0};
-        for (int i = 0; alu[i]; i++) if (!strcmp(n, alu[i])) vxr_cls[hh] = 1;
-        for (int i = 0; br[i]; i++) if (!strcmp(n, br[i])) vxr_cls[hh] = 2;
-    }
-    const char *o = getenv("QSIM_P"); if (!o) return;
-    char b[512]; snprintf(b, sizeof b, "%s", o);
-    for (char *t = strtok(b, ","); t; t = strtok(NULL, ",")) {
-        char *eq = strchr(t, '='); if (!eq) continue; *eq = 0; int ok = 0;
-        for (size_t i = 0; i < sizeof param_docs / sizeof param_docs[0]; i++)
-            if (!strcmp(param_docs[i].name, t)) { *(unsigned *)((char *)p + param_docs[i].off) = (unsigned)atoi(eq + 1); ok = 1; }
-        fprintf(stderr, "qsim: QSIM_P %s=%s %s\n", t, eq + 1, ok ? "ok" : "UNKNOWN");
-    }
-    if (p->ic_ways1) for (unsigned hh = 0; hh < 512; hh++) {
-        const char *n = vxr_opname(hh);
-        static const char *sh[] = {"SLLI","SRLI","SRAI","SLL","SRL","SRA",0};
-        for (int i = 0; sh[i]; i++) if (!strcmp(n, sh[i])) vxr_cls[hh] = 0;
-    }
 }
 
 void qsim_model_print_params(const qsim_model_params *p, FILE *out)
@@ -170,25 +115,6 @@ qsim_model *qsim_model_new(const qsim_model_params *p)
     if (!m) return NULL;
     m->p = *p;
     m->cur_line = 0xffffffffu;
-    {   /* QSIM_DC=opt,opt,...  data-cache design experiment (default: none = shipped os30)
-         *  er   early restart: a load miss resumes when its word arrives (line still fills in order)
-         *  cwf  critical word first: refill starts at the missed word and wraps (implies er)
-         *  wba  dirty victim written back AFTER the refill instead of before it
-         *  sb2  store buffer 2 line slots / 16 ops (generator default) instead of 1 / 4
-         *  pf   tagged next-line prefetch on load miss / first use of a prefetched line
-         *  l32  32-byte lines, same 64 KB capacity (2x sets) */
-        const char *o = getenv("QSIM_DC"); char b[256]; b[0] = 0;
-        if (o) { snprintf(b, sizeof b, ",%s,", o); }
-        #define DCOPT(x) (strstr(b, "," x ",") != NULL)
-        m->opt_cwf = DCOPT("cwf"); m->opt_er = DCOPT("er") || m->opt_cwf;
-        m->opt_wba = DCOPT("wba"); m->opt_pf = DCOPT("pf");
-        if (DCOPT("sb2")) { m->p.sb_slots = 2; m->p.sb_ops = 16; }
-        if (DCOPT("l32")) { m->p.dc_sets *= 2; m->p.dc_line = 32; }
-        #undef DCOPT
-        m->dc_shift = m->p.dc_line == 32 ? 5 : 6; m->dc_words = m->p.dc_line / 4;
-        if (o) fprintf(stderr, "qsim: QSIM_DC=%s er %u cwf %u wba %u pf %u sb %u/%u line %u sets %u\n", o,
-                       m->opt_er, m->opt_cwf, m->opt_wba, m->opt_pf, m->p.sb_slots, m->p.sb_ops, m->p.dc_line, m->p.dc_sets);
-    }
     if (m->p.ic_ways != 2 || m->p.dc_ways != 2) { free(m); return NULL; }  /* model assumes 2 ways */
     if (m->p.ras_depth > 32) m->p.ras_depth = 32;
     if (m->p.sb_slots > 8) m->p.sb_slots = 8;
@@ -232,13 +158,12 @@ void qsim_model_reset_stats(qsim_model *m)
 static uint64_t sdram_burst_start(qsim_model *m, uint32_t addr, uint64_t earliest)
 {
     uint64_t t = m->ic_bus_free > earliest ? m->ic_bus_free : earliest;   /* shared SDRAM port */
-    unsigned add = m->p.sd_setup_m;
+    t += m->p.sdram_setup;
     if (m->p.sdram_row_track) {
         uint32_t off = addr - m->p.sd_base;
         uint32_t bank = (off >> 24) & 3, row = off >> 11;
-        if (m->open_row[bank] != row) { add += m->p.sd_row_m; m->open_row[bank] = row; }
+        if (m->open_row[bank] != row) { t += m->p.sdram_row_miss; m->open_row[bank] = row; }
     }
-    t += (add + 500) / 1000;
     return t;   /* word k of the line available at t + per_word * (k + 1) */
 }
 
@@ -249,8 +174,8 @@ static unsigned ic_word_cycles(qsim_model *m, int bram, unsigned last_byte)
 {
     /* FetchL1 memDataWidth = 64 (GEN:155) over a 32-bit AXI (FetchL1Bridge
      * resizer(32)): the 8-byte bank word holding last_byte needs 2*(w+1) beats */
-    unsigned beats = m->p.ic_w32 ? (last_byte >> 2) + 1 : 2 * ((last_byte >> 3) + 1);
-    return bram ? beats * m->p.bram_per_word : (beats * m->p.sd_pw_m + 500) / 1000;
+    unsigned beats = 2 * ((last_byte >> 3) + 1);
+    return beats * (bram ? m->p.bram_per_word : m->p.sdram_per_word);
 }
 
 static void ic_fill(qsim_model *m, qsim_cline *w, uint32_t line, int bram, uint32_t addr)
@@ -260,7 +185,7 @@ static void ic_fill(qsim_model *m, qsim_cline *w, uint32_t line, int bram, uint3
         start = m->cyc + m->p.bram_setup;
     } else {
         start = sdram_burst_start(m, addr, m->cyc);
-        m->ic_bus_free = start + ((16ull * m->p.sd_pw_m + 500) / 1000);
+        m->ic_bus_free = start + 16ull * m->p.sdram_per_word;
     }
     w->tag = line + 1;
     w->fill_start = start;
@@ -296,13 +221,10 @@ static void ic_access(qsim_model *m, uint32_t addr, unsigned last_byte)
     else if (w[1].tag == line + 1) way = 1;
     else {
         way = m->ic_mru[set] ^ 1;
-        { static int rnd = -1; static uint32_t lf = 0x1234567u; if (rnd < 0) rnd = getenv("QSIM_IC_RANDOM") != NULL;
-          if (rnd) { lf ^= lf << 13; lf ^= lf >> 17; lf ^= lf << 5; way = (unsigned)((lf ^ (uint32_t)m->cyc) & 1); } }
         ic_fill(m, &w[way], line, bram, addr);
-        { unsigned lb = last_byte + m->p.ic_skew; if (lb > 63) lb = 63; if ((lb >> 6) == 0 && m->p.ic_skew) last_byte = lb; }
         uint64_t ready = w[way].fill_start + ic_word_cycles(m, bram, last_byte);
         uint64_t pen = m->p.ic_redo + (ready > m->cyc ? ready - m->cyc : 0);
-        m->cyc += pen; m->fe_cyc += pen;
+        m->cyc += pen;
         m->pen_icache += pen;
         if (bram) m->ic_miss_bram++; else m->ic_miss_sdram++;
         if (m->ev_ic) m->ev_ic[*m->ev_i]++;
@@ -314,7 +236,7 @@ static void ic_access(qsim_model *m, uint32_t addr, unsigned last_byte)
     uint64_t ready = w[way].fill_start + ic_word_cycles(m, w[way].dirty, last_byte);
     if (ready > m->cyc) {
         uint64_t pen = ready - m->cyc;
-        m->cyc += pen; m->fe_cyc += pen;
+        m->cyc += pen;
         m->pen_icache += pen;
         m->ic_inflight_wait++;
     }
@@ -348,11 +270,9 @@ static int sb_find(qsim_model *m, uint32_t line)
     return -1;
 }
 
-static unsigned dc_hz;
 static void dc_charge(qsim_model *m, uint64_t until, uint64_t *bucket)
 {
-    uint64_t pen = (dc_hz && m->p.dc_redo_hz != 999 ? m->p.dc_redo_hz : m->p.dc_redo) + (until > m->cyc ? until - m->cyc : 0);
-    dc_hz = 0;
+    uint64_t pen = m->p.dc_redo + (until > m->cyc ? until - m->cyc : 0);
     m->cyc += pen;
     *bucket += pen;
 }
@@ -361,56 +281,25 @@ static void dc_charge(qsim_model *m, uint64_t until, uint64_t *bucket)
 static uint64_t dc_refill(qsim_model *m, qsim_cline *w, uint32_t line, uint32_t addr)
 {
     uint64_t t = m->cyc;
-    uint64_t burst = ((uint64_t)m->dc_words * m->p.sd_pw_m + 500) / 1000, wb = 0;
     if (w->tag && w->dirty) {       /* victim writeback first (GUESS: serialized) */
         m->dc_writebacks++;
-        wb = ((m->p.sd_wr_m + 500) / 1000) + burst;
-        if (!m->opt_wba) {
-            uint64_t s = m->ic_bus_free > t ? m->ic_bus_free : t;
-            m->ic_bus_free = s + wb;
-            wb = 0;
-        }
+        uint64_t s = m->ic_bus_free > t ? m->ic_bus_free : t;
+        m->ic_bus_free = s + m->p.sdram_wr_setup + 16ull * m->p.sdram_per_word;
     }
     uint64_t start = sdram_burst_start(m, addr, t);
-    uint64_t done = start + burst;
-    m->ic_bus_free = done + wb;     /* wba: the writeback follows the refill */
+    uint64_t done = start + 16ull * m->p.sdram_per_word;
+    m->ic_bus_free = done;
     w->tag = line + 1;
     w->dirty = 0;
     w->fill_start = done;           /* D-cache lines are usable only when complete */
-    vxr_rf_line = line; vxr_rf_end = done; vxr_win_flag = 0;
-    w->burst0 = start;
-    w->crit = m->opt_cwf ? (uint8_t)((addr >> 2) & (m->dc_words - 1)) : 0;
-    w->pf = 0;
     return done;
-}
-
-/* cycle at which the word holding addr is usable (er/cwf), else line completion */
-static uint64_t dc_word_ready(qsim_model *m, const qsim_cline *w, uint32_t addr)
-{
-    if (!m->opt_er) return w->fill_start;
-    unsigned k = ((addr >> 2) - w->crit) & (m->dc_words - 1);
-    uint64_t r = w->burst0 + (((uint64_t)(k + 1) * m->p.sd_pw_m + 500) / 1000);
-    return r < w->fill_start ? r : w->fill_start;
-}
-
-static int sb_find(qsim_model *m, uint32_t line);
-static void dc_prefetch(qsim_model *m, uint32_t line)
-{
-    if (((uint64_t)line << m->dc_shift) >= m->p.sd_size) return;
-    uint32_t set = line & (m->p.dc_sets - 1);
-    qsim_cline *w = &m->dc[set * 2];
-    if (w[0].tag == line + 1 || w[1].tag == line + 1) return;
-    unsigned v = m->dc_mru[set] ^ 1;
-    if (w[v].tag && sb_find(m, w[v].tag - 1) >= 0) return;   /* never evict a store-buffer line */
-    dc_refill(m, &w[v], line, m->p.sd_base + (line << m->dc_shift));   /* bus: after the demand refill */
-    w[v].pf = 1;                    /* not MRU: an unused prefetch is the next victim */
 }
 
 void qsim_model_dmiss(qsim_model *m, uint32_t addr, int flags)
 {
     int is_store = flags & 1;
     uint32_t off = addr - m->p.sd_base;
-    uint32_t line = off >> m->dc_shift;
+    uint32_t line = off >> 6;
     uint32_t set = line & (m->p.dc_sets - 1);
     qsim_cline *w = &m->dc[set * 2];
     sb_expire(m);
@@ -419,12 +308,9 @@ void qsim_model_dmiss(qsim_model *m, uint32_t addr, int flags)
 
     if (way >= 0) {
         uint64_t until = w[way].fill_start;
-        if (w[way].pf) { w[way].pf = 0; if (m->opt_pf) dc_prefetch(m, line + 1); }
         if (!is_store) {
-            until = dc_word_ready(m, &w[way], addr);
             if (sbi >= 0 && m->sb[sbi].ready > until) until = m->sb[sbi].ready;
             if (until > m->cyc) {
-                dc_hz = 1;
                 if (sbi >= 0) { m->dc_sb_hazard++; dc_charge(m, until, &m->pen_sb); }
                 else { m->dc_inflight_wait++; dc_charge(m, until, &m->pen_dcache); }
             }
@@ -432,7 +318,7 @@ void qsim_model_dmiss(qsim_model *m, uint32_t addr, int flags)
             if (sbi >= 0) {
                 if (m->sb[sbi].ops < m->p.sb_ops) m->sb[sbi].ops++;
             } else if (until > m->cyc) {
-                m->dc_inflight_wait++; dc_hz = 1;
+                m->dc_inflight_wait++;
                 dc_charge(m, until, &m->pen_dcache);
             }
             w[way].dirty = 1;
@@ -446,21 +332,12 @@ void qsim_model_dmiss(qsim_model *m, uint32_t addr, int flags)
         m->dc_load_miss++;
         if (m->ev_dc) m->ev_dc[*m->ev_i]++;
         uint64_t done = dc_refill(m, &w[way], line, addr);
-        done = dc_word_ready(m, &w[way], addr);
-        if (m->opt_pf) dc_prefetch(m, line + 1);
         dc_charge(m, done, &m->pen_dcache);
         m->dc_mru[set] = (uint8_t)way;
         return;
     }
     m->dc_store_miss++;
     if (m->ev_dc) m->ev_dc[*m->ev_i]++;
-    if (getenv_nosb) {   /* vxr: no store buffer - a store miss waits for its refill like a load miss */
-        uint64_t d0 = dc_refill(m, &w[way], line, addr);
-        w[way].dirty = 1;
-        dc_charge(m, d0, &m->pen_dcache);
-        m->dc_mru[set] = (uint8_t)way;
-        return;
-    }
     /* store miss: goes to the store buffer (no trap) if a slot is free */
     int slot = -1;
     unsigned total_ops = 0;
@@ -473,7 +350,7 @@ void qsim_model_dmiss(qsim_model *m, uint32_t addr, int flags)
         uint64_t oldest = ~0ull;
         for (unsigned i = 0; i < m->p.sb_slots; i++)
             if (m->sb[i].ops && m->sb[i].ready < oldest) { oldest = m->sb[i].ready; slot = (int)i; }
-        m->dc_sb_full++; dc_hz = 1;
+        m->dc_sb_full++;
         dc_charge(m, oldest, &m->pen_sb);
         sb_expire(m);
         if (slot < 0) slot = 0;
@@ -510,7 +387,7 @@ void qsim_model_cbo(qsim_model *m, unsigned op, uint32_t addr)
     m->cbo_ops++;
     uint32_t off = addr - m->p.sd_base;
     if (off >= m->p.sd_size) return;
-    uint32_t line = off >> m->dc_shift, set = line & (m->p.dc_sets - 1);
+    uint32_t line = off >> 6, set = line & (m->p.dc_sets - 1);
     qsim_cline *w = &m->dc[set * 2];
     int way = w[0].tag == line + 1 ? 0 : (w[1].tag == line + 1 ? 1 : -1);
     if (way < 0) return;
@@ -528,7 +405,7 @@ void qsim_model_cbo(qsim_model *m, unsigned op, uint32_t addr)
         if (w[way].dirty && clean) {
             m->dc_writebacks++;
             uint64_t s = m->ic_bus_free > m->cyc ? m->ic_bus_free : m->cyc;
-            m->ic_bus_free = s + ((m->p.sd_wr_m + 500) / 1000) + ((16ull * m->p.sd_pw_m + 500) / 1000);
+            m->ic_bus_free = s + m->p.sdram_wr_setup + 16ull * m->p.sdram_per_word;
         }
         if (inval) w[way].tag = 0;
         w[way].dirty = 0;
@@ -557,52 +434,6 @@ static inline uint32_t gshare_index(const qsim_model *m, uint32_t slice_pc)
     return h * 2 + ((slice_pc >> 1) & 1);
 }
 
-
-/* ---- mr: L0 next-PC table and front-end bubble accounting ---- */
-static void mr_flush(qsim_model *m, uint64_t pen) { m->fe_cyc += pen; m->fq = 0; }
-static void mr_l0_train(qsim_model *m, uint32_t sp, uint32_t target, int ret)
-{
-    if (!m->p.l0_entries) return;
-    unsigned i = (sp >> 2) & (m->p.l0_entries - 1);
-    m->l0[i].word = sp >> 2; m->l0[i].target = target; m->l0[i].par = (sp >> 1) & 1; m->l0[i].ret = (uint8_t)ret; m->l0[i].v = 1;
-}
-/* correctly predicted taken transfer: 0 = L0 had it */
-static void mr_taken(qsim_model *m, uint32_t sp, uint32_t target, int ret)
-{
-    unsigned loss = 0, bub = m->p.pen_btb_taken;
-    if (m->p.l0_entries) {
-        unsigned i = (sp >> 2) & (m->p.l0_entries - 1);
-        int hit = m->l0[i].v && m->l0[i].word == (sp >> 2) && m->l0[i].par == ((sp >> 1) & 1) &&
-                  (ret ? m->l0[i].ret : (!m->l0[i].ret && m->l0[i].target == target));
-        if (hit) { m->l0_hit++; bub = 0; }
-        else { m->l0_miss++; bub = m->p.pen_l0_miss; mr_l0_train(m, sp, target, ret); }
-    }
-    if (m->p.fq_parcels) {   /* parcels thrown away around a taken transfer */
-        if (!(sp & 2)) loss++;          /* second half of the branch word */
-        if (target & 2) loss++;         /* first half of the target word */
-        m->fq_parcel_loss += loss;
-    }
-    unsigned pen = qsim_model_fe_loss(m, 2 * bub + loss);
-    if (bub && !pen) m->fq_absorbed++;
-    if (pen) m->fq_bubbles += pen;
-    m->btb_taken_redirects++;
-    m->cyc += pen; m->fe_cyc += pen;
-    m->pen_btb_taken += pen;
-}
-/* correctly predicted not-taken conditional: an L0 entry that says taken costs a bubble */
-static void mr_not_taken(qsim_model *m, uint32_t sp)
-{
-    if (!m->p.l0_entries) return;
-    unsigned i = (sp >> 2) & (m->p.l0_entries - 1);
-    if (m->l0[i].v && m->l0[i].word == (sp >> 2) && m->l0[i].par == ((sp >> 1) & 1)) {
-        m->l0_false++;
-        if (!m->p.l0_policy) m->l0[i].v = 0;
-        unsigned pen = qsim_model_fe_loss(m, 2 * m->p.pen_l0_miss);
-        if (!pen) m->fq_absorbed++; else m->fq_bubbles += pen;
-        m->cyc += pen; m->fe_cyc += pen; m->pen_btb_taken += pen;
-    }
-}
-
 void qsim_model_branch(qsim_model *m, uint32_t pc, unsigned bytes, int taken, uint32_t target)
 {
     uint32_t sp = pc + bytes - 2;
@@ -620,36 +451,20 @@ void qsim_model_branch(qsim_model *m, uint32_t pc, unsigned bytes, int taken, ui
     uint32_t actual = taken ? target : pc + bytes;
     m->br_cond++;
     if (taken) m->br_cond_taken++;
-    if (!hit && m->p.static_btfn && target < pc) { pred_taken = 1; pred_target = target; }
     if (pred_target != actual) {
-        unsigned pm = m->p.pen_mispredict;
         m->br_mispredict++;
         if (m->ev_bp) m->ev_bp[*m->ev_i]++;
-        m->cyc += pm;
-        m->pen_mispredict += pm;
-        if (vxr_late && vxr_late_pending > m->cyc - pm) {   /* branch resolved at the late stage */
-            uint64_t x = vxr_late_pending - (m->cyc - pm);
-            m->cyc += x; m->pen_mispredict += x; vxr_late_brx += x; pm += (unsigned)x;
-        }
+        m->cyc += m->p.pen_mispredict;
+        m->pen_mispredict += m->p.pen_mispredict;
         if (taken) {   /* BtbPlugin.scala:158 learn on badPredictedTarget && taken */
-            vxr_btbw++; e->hash = btb_hash(m, sp); e->slice_pc = sp; e->target = target;
+            e->hash = btb_hash(m, sp); e->slice_pc = sp; e->target = target;
             e->is_branch = 1; e->is_push = 0; e->is_pop = 0;
-            m->cyc += m->p.pen_btbw; m->pen_mispredict += m->p.pen_btbw; pm += m->p.pen_btbw;
-            mr_l0_train(m, sp, target, 0);
-        } else if (m->p.l0_entries) {
-            unsigned i = (sp >> 2) & (m->p.l0_entries - 1);
-            if (m->l0[i].v && m->l0[i].word == (sp >> 2) && !m->p.l0_policy) m->l0[i].v = 0;
         }
-        mr_flush(m, pm);
     } else if (pred_taken) {
-        if (!hit) {            /* static backward-taken, fixed at decode */
-            m->btfn_static++;
-            m->cyc += m->p.pen_jal_static; m->pen_mispredict += m->p.pen_jal_static; mr_flush(m, m->p.pen_jal_static);
-            vxr_btbw++; e->hash = btb_hash(m, sp); e->slice_pc = sp; e->target = target;
-            e->is_branch = 1; e->is_push = 0; e->is_pop = 0;
-            mr_l0_train(m, sp, target, 0);
-        } else mr_taken(m, sp, target, 0);
-    } else mr_not_taken(m, sp);
+        m->btb_taken_redirects++;
+        m->cyc += m->p.pen_btb_taken;
+        m->pen_btb_taken += m->p.pen_btb_taken;
+    }
     if (taken) { if (*ctr < 3) (*ctr)++; } else { if (*ctr > 0) (*ctr)--; }
     m->ghist = ((m->ghist << 1) | (unsigned)taken) & ((1u << m->p.gshare_hist_bits) - 1);
 }
@@ -680,25 +495,18 @@ void qsim_model_jump(qsim_model *m, uint32_t pc, unsigned bytes, unsigned rd, un
         }
     }
     if (pred != target) {
-        unsigned pm = m->p.pen_mispredict + m->p.pen_btbw + (is_jalr ? m->p.pen_jalr_extra : 0);
-        if (!is_jalr && m->p.pen_jal_static) { pm = m->p.pen_jal_static; m->jal_static++; }
         m->jump_mispredict++;
         if (m->ev_bp) m->ev_bp[*m->ev_i]++;
         if (hit && e->is_pop) m->ras_mispredict++;
-        m->cyc += pm;
-        m->pen_mispredict += pm;
-        mr_flush(m, pm);
-        vxr_btbw++; e->hash = btb_hash(m, sp); e->slice_pc = sp; e->target = target;
+        m->cyc += m->p.pen_mispredict;
+        m->pen_mispredict += m->p.pen_mispredict;
+        e->hash = btb_hash(m, sp); e->slice_pc = sp; e->target = target;
         e->is_branch = 0; e->is_push = (uint8_t)push; e->is_pop = (uint8_t)pop;
-        mr_l0_train(m, sp, target, pop && !push);
     } else {
-        mr_taken(m, sp, target, hit && e->is_pop);
+        m->btb_taken_redirects++;
+        m->cyc += m->p.pen_btb_taken;
+        m->pen_btb_taken += m->p.pen_btb_taken;
     }
-}
-
-void qsim_model_csr(qsim_model *m)
-{
-    m->n_csr++; m->cyc += m->p.pen_csr; m->pen_csr_c += m->p.pen_csr;
 }
 
 /* ------------------------------------------------------------------------ */
@@ -790,32 +598,4 @@ void qsim_model_report(const qsim_model *m, uint64_t insns, FILE *o)
     line(o, "fdiv_extra", m->pen_fdiv, insns);
     line(o, "fsqrt_extra", m->pen_fsqrt, insns);
     line(o, "f2i_extra", m->pen_f2i, insns);
-    fprintf(o, " mr instrumentation\n");
-    line(o, "csr_ops", m->n_csr, insns); line(o, "pen_csr", m->pen_csr_c, insns);
-    line(o, "w2r_charged", m->n_w2r, insns); line(o, "pen_w2r", m->pen_w2r_c, insns);
-    line(o, "l0_hit", m->l0_hit, insns); line(o, "l0_miss", m->l0_miss, insns); line(o, "l0_false_taken", m->l0_false, insns);
-    line(o, "fq_absorbed_bubbles", m->fq_absorbed, insns); line(o, "fq_bubble_cycles", m->fq_bubbles, insns);
-    line(o, "fq_parcel_loss", m->fq_parcel_loss, insns);
-    line(o, "jal_fixed_at_decode", m->jal_static, insns); line(o, "btfn_fixed_at_decode", m->btfn_static, insns);
-    fprintf(o, " vxr instrumentation\n");
-    line(o, "load 1 insn after store same word", vxr_w2r[1], insns);
-    line(o, "load 2 insn after store same word", vxr_w2r[2], insns);
-    line(o, "load 3 insn after store same word", vxr_w2r[3], insns);
-    line(o, "refill-window 4KB-alias loads", vxr_alias_ld, insns);
-    line(o, "refill-window 4KB-alias stores", vxr_alias_st, insns);
-    line(o, "refill windows with >=1 false alias", vxr_alias_win, insns);
-    line(o, "  remaining refill cycles at first false alias", vxr_alias_rem, insns);
-    line(o, "BTB writes (each halts fetch 1 cycle in RTL)", vxr_btbw, insns);
-    line(o, "late-alu absorbed stalls", vxr_late_used, insns);
-    line(o, "late-alu extra mispredict cycles", vxr_late_brx, insns);
-    line(o, "refill-window same-set loads", vxr_sameset_ld, insns);
-    line(o, "refill-window same-set stores", vxr_sameset_st, insns);
-    {
-        static const char *dn[QDEP_COUNT] = {"alu", "load", "mul", "div", "csr", "f2i", "fcmp", "fadd", "fmul", "fma",
-            "fdiv", "fmisc", "flw", "i2f"};
-        for (int i = 0; i < QDEP_COUNT; i++) for (int hh = 0; hh < 512; hh++)
-            if (vxr_cons[i][hh]) fprintf(o, "  vxrdep %s -> %s cycles %llu events %llu\n", dn[i], vxr_opname(hh),
-                                         (unsigned long long)vxr_cons[i][hh], (unsigned long long)vxr_cons_n[i][hh]);
-        for (int hh = 0; hh < 512; hh++) if (vxr_ophist[hh]) fprintf(o, "  vxrop %s %llu\n", vxr_opname(hh), (unsigned long long)vxr_ophist[hh]);
-    }
 }

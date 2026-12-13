@@ -1,12 +1,28 @@
-/build/
+# openfpgaSDK (efc9f87) entries
+*.o
+!src/sdk/musl/lib/crt1.o
+!src/sdk/musl/lib/crti.o
+!src/sdk/musl/lib/crtn.o
+*.elf
+._*
+app_pc
+save_*.bin
+build/
+.obj/
+releases/
+src/tools/phdp/phdp
+src/tools/phdp/phdpd
+
+# mister platform: compiled host tool (rebuilt on demand from mkimage.c)
+src/sdk/platforms/mister/.mkimage
+
+# Half-Life
+/.obj.*/
 /vendor/sdk/
 /vendor/xash3d/
 /vendor/hlsdk/
 /assets/
 __pycache__/
 *.pyc
-/.obj/
-/.obj.*/
-/releases/
 /*.log
 .pytest_cache/

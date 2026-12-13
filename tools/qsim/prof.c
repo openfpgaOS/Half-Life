@@ -32,11 +32,6 @@ qsim_prof *qsim_prof_new(size_t entries)
     p->ev_bp = map_zero(entries * sizeof *p->ev_bp);
     p->site_n = map_zero(entries * sizeof *p->site_n);
     p->site_tgt = map_zero(entries * sizeof *p->site_tgt);
-    p->incl = map_zero(entries * sizeof *p->incl);
-    p->active = map_zero(entries * sizeof *p->active);
-    p->stk_idx = calloc(1 << 16, sizeof *p->stk_idx);
-    p->stk_cyc = calloc(1 << 16, sizeof *p->stk_cyc);
-    p->stk_sp = calloc(1 << 16, sizeof *p->stk_sp);
     if (!p->cnt || !p->pen || !p->calls || !p->tails || !p->ev_ic || !p->ev_dc || !p->ev_bp ||
         !p->site_n || !p->site_tgt) { qsim_prof_free(p); return NULL; }
     return p;
@@ -254,65 +249,5 @@ int qsim_profile_write_tsv(const qsim_profile *p, const char *path)
         fputc('\n', o);
     }
     fclose(o);
-    return 0;
-}
-
-/* i_work instrumentation: cumulative per-function snapshot incl. events */
-int qsim_ix_snapshot(qsim_cpu *cpu, const qsim_syms *syms, const char *path)
-{
-    qsim_prof *P = cpu->prof;
-    if (!P) return -1;
-    size_t nkeys = (syms ? syms->n : 0) + 1;
-    uint64_t (*acc)[7] = calloc(nkeys, sizeof *acc);
-    size_t sd_first = (size_t)(cpu->sd_dc - cpu->dc_base);
-    struct { uint32_t base; size_t first; uint32_t lo, hi; } reg[2] = {
-        {0, 0, 0, cpu->br_code_hi},
-        {cpu->sdram_base, sd_first, cpu->code_lo, cpu->code_hi + 64 > cpu->sdram_size ? cpu->sdram_size : cpu->code_hi + 64}};
-    int nreg = cpu->code_hi > cpu->code_lo ? 2 : 1;
-    for (int g = 0; g < nreg; g++)
-        for (uint32_t off = reg[g].lo & ~1u; off < reg[g].hi; off += 2) {
-            size_t i = reg[g].first + (off >> 1);
-            uint64_t c = P->cnt[i], pn = P->pen[i];
-            if (!c && !pn && !P->calls[i]) continue;
-            uint32_t pc = reg[g].base + off;
-            const qsim_sym *s = syms ? qsim_syms_func(syms, pc) : NULL;
-            size_t key = s ? (size_t)(s - syms->s) : nkeys - 1;
-            acc[key][0] += c; acc[key][1] += c + pn;
-            if (!s || pc == s->addr) acc[key][2] += P->calls[i];
-            acc[key][3] += P->ev_ic ? P->ev_ic[i] : 0;
-            acc[key][4] += P->ev_dc ? P->ev_dc[i] : 0;
-            acc[key][5] += P->ev_bp ? P->ev_bp[i] : 0;
-            if (!s || pc == s->addr) acc[key][6] += P->incl[i];
-        }
-    const char *pcs = getenv("QSIM_PCSNAP"); const char *base = strrchr(path, '/'); base = base ? base + 1 : path;
-    char row[8]; memcpy(row, base, 6); row[6] = 0;
-    if (pcs && strstr(pcs, row)) {
-        char pp[4400]; snprintf(pp, sizeof pp, "%s.pc", path);
-        FILE *q = fopen(pp, "wb");
-        if (q) {
-            for (int g = 0; g < nreg; g++)
-                for (uint32_t off = reg[g].lo & ~1u; off < reg[g].hi; off += 2) {
-                    size_t i = reg[g].first + (off >> 1);
-                    if (!P->cnt[i] && !P->pen[i]) continue;
-                    uint32_t rec[5]; rec[0] = reg[g].base + off;
-                    uint64_t c = P->cnt[i], pn = P->pen[i];
-                    memcpy(rec + 1, &c, 8); memcpy(rec + 3, &pn, 8);
-                    fwrite(rec, sizeof rec, 1, q);
-                }
-            fclose(q);
-        }
-    }
-    FILE *o = fopen(path, "w");
-    if (!o) { free(acc); return -1; }
-    fprintf(o, "function\taddr\tinsns\tcycles\tcalls\tic_miss\tdc_miss\tmispredict\tincl\n");
-    for (size_t k = 0; k < nkeys; k++) {
-        if (!acc[k][0] && !acc[k][1]) continue;
-        const char *nm = k == nkeys - 1 ? "<unknown>" : syms->s[k].name;
-        uint32_t ad = k == nkeys - 1 ? 0 : syms->s[k].addr;
-        fprintf(o, "%s\t0x%08x\t%" PRIu64 "\t%" PRIu64 "\t%" PRIu64 "\t%" PRIu64 "\t%" PRIu64 "\t%" PRIu64 "\t%" PRIu64 "\n",
-                nm, ad, acc[k][0], acc[k][1], acc[k][2], acc[k][3], acc[k][4], acc[k][5], acc[k][6]);
-    }
-    fclose(o);
-    free(acc);
     return 0;
 }

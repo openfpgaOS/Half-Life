@@ -132,7 +132,7 @@ def record(core):
         'reference': str(core), 'build_system': receipt['build_system'],
         'files': files, 'runtime': pins,
         'qualification': 'Fresh Makefile build; physical Pocket testing still required'}, indent=2) + '\n')
-    (ROOT / 'src/sdk/.imported').write_text('make-sdk:' + receipt['core_source_receipt_sha256'] + '\n')
+    (ROOT / 'src/halflife/.sdk-imported').write_text('make-sdk:' + receipt['core_source_receipt_sha256'] + '\n')
     verify_runtime()
     print(json.dumps({'runtime': pins, 'firmware_mif_sha256': receipt['firmware_mif_sha256']}, indent=2))
 

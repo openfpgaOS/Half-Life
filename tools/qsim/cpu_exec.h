@@ -86,7 +86,7 @@ static int QX_FN(qsim_cpu *cpu, uint64_t max, uint64_t *done)
         size_t _i = (size_t)(e - arena); \
         P->pen[P->last_i] += m->cyc - P->last_cyc; \
         P->last_i = _i; P->cnt[_i]++; \
-        m->cyc++; qsim_model_fq_insn(m, (unsigned)e->lf); P->last_cyc = m->cyc; vxr_cur_h = e->h; vxr_icnt++; vxr_late_pending = 0; vxr_ophist[e->h & 511]++; \
+        m->cyc++; P->last_cyc = m->cyc; \
         if (unlikely((e->pc >> 6) != cur_line)) { \
             cur_line = e->pc >> 6; \
             qsim_model_fetch_line(m, e->pc, (unsigned)e->lf << 1); \
@@ -94,7 +94,6 @@ static int QX_FN(qsim_cpu *cpu, uint64_t max, uint64_t *done)
     } while (0)
 #define MR(r)       qsim_model_rd(m, (r))
 #define MR2(a, b)   do { qsim_model_rd(m, (a)); qsim_model_rd(m, (b)); } while (0)
-#define MRL(r)      qsim_model_rd_late(m, (r), m->p.st_late)
 #define MRF(r)      qsim_model_rd(m, 33u + (r))
 #define MRF2(a, b)  do { qsim_model_rd(m, 33u + (a)); qsim_model_rd(m, 33u + (b)); } while (0)
 #define MW(r, L)    qsim_model_wr(m, (r), m->p.L, QDEP_##L)
@@ -107,16 +106,6 @@ static int QX_FN(qsim_cpu *cpu, uint64_t max, uint64_t *done)
         if (e->rd == 1 || e->rd == 5) { \
             size_t _si = (size_t)(e - arena); \
             P->calls[_ti]++; P->site_n[_si]++; P->site_tgt[_si] = (uint32_t)_ti; \
-            if (e->rd == 1) { if (P->sp < (1u << 16)) { P->stk_idx[P->sp] = _ti; P->stk_sp[P->sp] = x[2]; P->stk_cyc[P->sp++] = m->cyc; P->active[_ti]++; } else P->lost++; } \
-        } else if ((isr) && (e->rd == 0 || e->rd == 32) && (e->rs1 == 1 || e->rs1 == 5)) { \
-            if (e->rs1 == 1 && P->sp) { \
-                size_t _k = P->sp, _lim = P->sp > 256 ? P->sp - 256 : 0; \
-                while (_k > _lim && P->stk_sp[_k - 1] != x[2]) _k--; \
-                if (_k > _lim) { \
-                    while (P->sp > _k) { P->active[P->stk_idx[--P->sp]]--; P->lost++; } \
-                    size_t _x = P->stk_idx[--P->sp]; if (!--P->active[_x]) P->incl[_x] += m->cyc - P->stk_cyc[P->sp]; \
-                } \
-            } \
         } else if (!((isr) && (e->rs1 == 1 || e->rs1 == 5))) { \
             size_t _si = (size_t)(e - arena); \
             P->tails[_ti]++; P->site_n[_si]++; P->site_tgt[_si] = (uint32_t)_ti; \
@@ -127,7 +116,6 @@ static int QX_FN(qsim_cpu *cpu, uint64_t max, uint64_t *done)
 #define INSN()      ((void)0)
 #define MR(r)       ((void)0)
 #define MR2(a, b)   ((void)0)
-#define MRL(r)      ((void)0)
 #define MRF(r)      ((void)0)
 #define MRF2(a, b)  ((void)0)
 #define MW(r, L)    ((void)0)
@@ -338,7 +326,6 @@ op_FLW: {
         if (likely(_o < sd_size)) { \
             LINT_CA(_o, sizeof _t, 1); \
             memcpy(sd + _o, &_t, sizeof _t); \
-            if (unlikely(_o == cpu->watch_off) && sizeof _t == 4) cpu->watch(cpu->env.ctx, cpu, (uint32_t)_t); /* m1 */ \
             if (unlikely(_o - c_lo < c_span)) qsim_invalidate(cpu, sd_base + _o, sizeof _t); \
             NEXT(); \
         } \
@@ -358,16 +345,14 @@ op_FLW: {
         goto check_async; \
     } while (0)
 
-op_SB: STORE_OP(uint8_t, RS2, MR(e->rs1); MRL(e->rs2));
-op_SH: STORE_OP(uint16_t, RS2, MR(e->rs1); MRL(e->rs2));
-op_SW: STORE_OP(uint32_t, RS2, MR(e->rs1); MRL(e->rs2));
-op_FSW: STORE_OP(uint32_t, f[e->rs2], MR(e->rs1); MRL(33u + e->rs2));
+op_SB: STORE_OP(uint8_t, RS2, MR2(e->rs1, e->rs2));
+op_SH: STORE_OP(uint16_t, RS2, MR2(e->rs1, e->rs2));
+op_SW: STORE_OP(uint32_t, RS2, MR2(e->rs1, e->rs2));
+op_FSW: STORE_OP(uint32_t, f[e->rs2], MR(e->rs1); MRF(e->rs2));
 
     /* ---- integer ALU --------------------------------------------------- */
 #define ALU_I(expr) do { INSN(); MR(e->rs1); x[e->rd] = (expr); MW(e->rd, lat_zero); NEXT(); } while (0)
 #define ALU_R(expr) do { INSN(); MR2(e->rs1, e->rs2); x[e->rd] = (expr); MW(e->rd, lat_zero); NEXT(); } while (0)
-#define SH_I(expr) do { INSN(); MR(e->rs1); x[e->rd] = (expr); PSTMT(qsim_model_wr(m, e->rd, m->p.lat_shift, QDEP_lat_zero)); NEXT(); } while (0)
-#define SH_R(expr) do { INSN(); MR2(e->rs1, e->rs2); x[e->rd] = (expr); PSTMT(qsim_model_wr(m, e->rd, m->p.lat_shift, QDEP_lat_zero)); NEXT(); } while (0)
 
 op_ADDI:  ALU_I(RS1 + IMM);
 op_SLTI:  ALU_I((int32_t)RS1 < e->imm);
@@ -375,17 +360,17 @@ op_SLTIU: ALU_I(RS1 < IMM);
 op_XORI:  ALU_I(RS1 ^ IMM);
 op_ORI:   ALU_I(RS1 | IMM);
 op_ANDI:  ALU_I(RS1 & IMM);
-op_SLLI:  SH_I(RS1 << (e->imm & 31));
-op_SRLI:  SH_I(RS1 >> (e->imm & 31));
-op_SRAI:  SH_I((uint32_t)((int32_t)RS1 >> (e->imm & 31)));
+op_SLLI:  ALU_I(RS1 << (e->imm & 31));
+op_SRLI:  ALU_I(RS1 >> (e->imm & 31));
+op_SRAI:  ALU_I((uint32_t)((int32_t)RS1 >> (e->imm & 31)));
 op_ADD:   ALU_R(RS1 + RS2);
 op_SUB:   ALU_R(RS1 - RS2);
-op_SLL:   SH_R(RS1 << (RS2 & 31));
+op_SLL:   ALU_R(RS1 << (RS2 & 31));
 op_SLT:   ALU_R((int32_t)RS1 < (int32_t)RS2);
 op_SLTU:  ALU_R(RS1 < RS2);
 op_XOR:   ALU_R(RS1 ^ RS2);
-op_SRL:   SH_R(RS1 >> (RS2 & 31));
-op_SRA:   SH_R((uint32_t)((int32_t)RS1 >> (RS2 & 31)));
+op_SRL:   ALU_R(RS1 >> (RS2 & 31));
+op_SRA:   ALU_R((uint32_t)((int32_t)RS1 >> (RS2 & 31)));
 op_OR:    ALU_R(RS1 | RS2);
 op_AND:   ALU_R(RS1 & RS2);
 
@@ -461,7 +446,6 @@ op_CSRRW: op_CSRRS: op_CSRRC: op_CSRRWI: op_CSRRSI: op_CSRRCI:
         cpu->trap_len = 4;
         TRAP(QSIM_CAUSE_ILLEGAL, 0);
     }
-    PSTMT(qsim_model_csr(m));
     MW(e->rd, lat_csr);
     e += e->lf;
     goto check_async;

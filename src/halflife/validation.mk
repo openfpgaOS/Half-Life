@@ -10,7 +10,7 @@ SDCARD ?=
 CROSS ?= riscv64-elf-
 HOST_CC ?= cc
 QSIM ?= build/qsim/qsim
-QSIM_SOURCE ?= tools/qsim
+QSIM_SOURCE ?= src/halflife/tools/qsim
 GAME_DATA ?= build/game-data
 VALVE ?=
 FRAGMENT_PROJECT ?= build/halflife-core
@@ -26,6 +26,8 @@ FRAGMENT_SIM_FLAGS := --core "$(FRAGMENT_PROJECT)" --output $(FRAGMENT_QSIM)
 FRAGMENT_CLOCK_MHZ ?= 85
 FRAGMENT_FIT_SEED ?= 2
 SDK := src/sdk
+# Written by tools/bootstrap.py and tools/record_sdk_publish.py when the SDK is imported.
+IMPORTED := src/halflife/.sdk-imported
 OBJ := build/obj
 ARCH := -march=rv32imafc -mabi=ilp32f
 WARN := -Wall -Wextra -Werror
@@ -45,10 +47,10 @@ CRT := $(SDK)/musl/lib/crt1.o $(SDK)/musl/lib/crti.o
 bootstrap:
 	$(PYTHON) tools/bootstrap.py --source "$(SDK_SOURCE)"
 
-$(SDK)/.imported:
+$(IMPORTED):
 	$(MAKE) -f src/halflife/validation.mk bootstrap
 
-$(SDK)/app.ld: $(SDK)/.imported
+$(SDK)/app.ld: $(IMPORTED)
 	@test -f $@
 
 fetch:
@@ -56,11 +58,11 @@ fetch:
 
 diagnostic: build/halflife-platform.elf
 
-$(OBJ)/%.o: %.c $(SDK)/.imported src/halflife/validation.mk
+$(OBJ)/%.o: %.c $(IMPORTED) src/halflife/validation.mk
 	@mkdir -p "$(@D)"
 	$(CROSS)gcc $(CPPFLAGS) $(CFLAGS) -c $< -o $@
 
-$(OBJ)/sdk_init.o: $(SDK)/.imported
+$(OBJ)/sdk_init.o: $(IMPORTED)
 	@mkdir -p "$(@D)"
 	$(CROSS)gcc $(CPPFLAGS) $(CFLAGS) -c $(SDK)/of_init.c -o $@
 
@@ -247,7 +249,7 @@ platform-package: diagnostic
 doctor:
 	$(PYTHON) tools/doctor.py --renderer "$(RENDERER)" --data-dir "$(GAME_DATA)"
 
-hlsdk: $(SDK)/.imported
+hlsdk: $(IMPORTED)
 	$(PYTHON) tools/build_hlsdk.py --cross "$(CROSS)"
 
 # Compile/link the real client and server together; the test uses explicit
@@ -261,7 +263,7 @@ HLSDK_OBJECTS := $(OBJ)/src/game/modules.o $(OBJ)/tests/hlsdk_test.o \
 	$(OBJ)/hlsdk/server_exports.o $(OBJ)/hlsdk/client_exports.o \
 	$(OBJ)/sdk_init.o $(OBJ)/sdk_cxxabi.o $(OBJ)/src/platform/visual_pose.o $(OBJ)/src/platform/rigid_pose.o build/hlsdk/server.o build/hlsdk/client.o
 
-$(OBJ)/tests/hlsdk_test.o: tests/hlsdk_test.c $(SDK)/.imported src/halflife/validation.mk
+$(OBJ)/tests/hlsdk_test.o: tests/hlsdk_test.c $(IMPORTED) src/halflife/validation.mk
 	@mkdir -p "$(@D)"
 	$(CROSS)gcc $(CPPFLAGS) $(HLSDK_CPPFLAGS) $(CFLAGS) -c $< -o $@
 
@@ -273,7 +275,7 @@ $(OBJ)/hlsdk/%_exports.o: build/hlsdk/%_exports.c src/game/modules.h
 	@mkdir -p "$(@D)"
 	$(CROSS)gcc $(CPPFLAGS) $(HLSDK_CPPFLAGS) $(CFLAGS) -c $< -o $@
 
-$(OBJ)/sdk_cxxabi.o: $(SDK)/.imported src/halflife/validation.mk
+$(OBJ)/sdk_cxxabi.o: $(IMPORTED) src/halflife/validation.mk
 	@mkdir -p "$(@D)"
 	$(CROSS)g++ $(CPPFLAGS) $(filter-out -std=c11,$(CFLAGS)) -std=gnu++11 \
 		-fno-exceptions -fno-rtti -c $(SDK)/of_cxxabi.cpp -o $@
@@ -286,7 +288,7 @@ build/halflife-hlsdk-test.elf: $(HLSDK_OBJECTS) $(SDK)/app.ld
 	$(CROSS)size $@
 	$(PYTHON) tools/check_elf.py $@
 
-xash: $(SDK)/.imported
+xash: $(IMPORTED)
 	$(PYTHON) tools/build_xash.py --cross "$(CROSS)"
 
 # Native GPU SDK build; the span renderer remains a comparison target.
@@ -298,7 +300,7 @@ frame-texture-test: gpu
 	$(PYTHON) tools/test_frame_textures.py --qsim "$(FRAGMENT_QSIM)/qsim"
 
 gpu-sweep: gpu
-	$(PYTHON) tools/build_qsim.py --os30 --source tools/qsim
+	$(PYTHON) tools/build_qsim.py --os30 --source src/halflife/tools/qsim
 	$(PYTHON) tools/simulate_game.py --elf build/halflife-gpu.elf --renderer gpu \
 		--qsim build/qsim-gpu/qsim --data-dir "$(GAME_DATA)" --out build/gpu-gameplay --sweep
 

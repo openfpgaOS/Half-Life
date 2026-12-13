@@ -31,13 +31,6 @@ typedef struct qsim_prof {
     uint64_t *site_n;
     uint32_t *site_tgt;
     size_t    last_i;
-    /* n_work: inclusive cycles per function entry (outermost activation), shadow stack */
-    uint64_t *incl;
-    uint32_t *active;
-    size_t   *stk_idx;
-    uint64_t *stk_cyc;
-    uint32_t *stk_sp;
-    size_t    sp, lost;
     uint64_t  last_cyc;
 } qsim_prof;
 
@@ -72,6 +65,5 @@ void qsim_profile_free(qsim_profile *p);
 void qsim_profile_print(const qsim_profile *p, FILE *out, size_t top);
 /* Machine-readable: one TSV row per function. */
 int  qsim_profile_write_tsv(const qsim_profile *p, const char *path);
-int  qsim_ix_snapshot(qsim_cpu *cpu, const qsim_syms *syms, const char *path);
 
 #endif

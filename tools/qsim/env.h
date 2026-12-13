@@ -83,10 +83,6 @@ enum { ENV_DONE_RESULT = 1, ENV_DONE_ERROR = 2, ENV_DONE_EXIT = 3, ENV_DONE_MARK
 
 /* Options that must be set before env_init (it clears everything else). */
 typedef struct env_opts {
-    const char *input_script, *nv_dir;
-    uint64_t clock_quantum;
-    uint32_t device_clock_permille;  /* k2: timer follows modelled cycles x permille/1000 at 100 MHz */
-    unsigned mixdown;
     int         normalize_exe_date;   /* rewrite the app profile's build_stamp date */
     int         gpu_sched;         /* GPU_SCHED_* (--gpu-sched) */
     int         mem_mode;          /* ENV_MEM_* (--mem) */
@@ -101,24 +97,7 @@ typedef struct env_opts {
     const char *extra_path[ENV_MAX_EXTRA_FILES];
 } env_opts;
 
-#include "pocket_mixer.h"
 typedef struct qenv {
-    pocket_mixer hw_audio;
-    uint32_t zbuffer_pointer,zbuffer_initialized;
-    struct {
-        int active,slot,result,dispatch,in_callback;
-        uint32_t offset,dest,length,callback,token,saved_pc,saved_x[33],saved_f[32];
-        uint8_t saved_fflags,saved_frm;
-    } file_async;
-    uint32_t audio_rate_fp16;
-    uint64_t audio_clock_frac, audio_stream_opens, audio_submitted, audio_stream_submitted,audio_pcm_hash;
-    uint64_t storage_reads, storage_read_bytes;
-    uint64_t ix_sync_reads, ix_sync_read_bytes, ix_async_starts, ix_async_bytes, ix_nv_writes, ix_nv_write_bytes, ix_nv_reads, ix_nv_read_bytes;
-    FILE *ix_io;
-    struct { uint64_t frame; uint32_t buttons; int16_t lx, ly, rx, ry; } input_events[1024];
-    unsigned input_count, input_next;
-    uint32_t input_previous, heap_reserved_peak, audio_stream_peak;
-    uint32_t input_latch[6];                 /* player 1 at the last input_poll */
     qsim_cpu *cpu;
     gpu_t    *gpu;             /* NULL with --no-gpu-model */
     struct qsim_lint *lint;    /* memory coherency model (--mem lint|strict), NULL = flat */
@@ -156,7 +135,6 @@ typedef struct qenv {
     uint32_t  brk_base, cur_brk, mmap_bottom;
     struct { uint32_t base, len; uint8_t free; } mmap_slots[ENV_MMAP_SLOTS];
     int       mmap_used;
-    unsigned cram_cpu, cram_nv_holds;
     uint8_t  *cram0;
     uint32_t  dma_next;
 
@@ -173,7 +151,6 @@ typedef struct qenv {
     /* virtual clock */
     uint64_t  vt_us;
     uint64_t  vt_quantum;
-    uint64_t  dev_cyc0, dev_vt0; int dev_clock_init;
     uint32_t  clk_pc[64];
     uint8_t   clk_flag[64];
     int       nclk;
@@ -246,13 +223,6 @@ int  env_init(qenv *E, const char *elf_path, const app_profile *app, const char 
               int argc, char **argv, int use_gpu_model, uint32_t heap_size_override,
               FILE *console_log);
 void env_free(qenv *E);
-/* m1 (m1_ext.c): timer tick scheduling for the run loop, per-frame GPU MMIO
- * counters / ring stream hash (m1_frames.csv, m1_ring.csv, m1_stage.csv,
- * m1_summary.txt in the --out directory). */
-uint64_t env_m1_budget(qenv *E, uint64_t budget);
-void env_m1_poll(qenv *E);
-void env_m1_open(qenv *E, const char *out);
-void env_m1_close(qenv *E, const char *out);
 const char *env_svc_name(int i);
 
 /* 64-bit FNV-1a */
