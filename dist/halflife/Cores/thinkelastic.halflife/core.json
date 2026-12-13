@@ -4,7 +4,7 @@
     "metadata": {
       "author": "thinkelastic",
       "shortname": "halflife",
-      "description": "Half-Life GPU port",
+      "description": "Half-Life on openfpgaOS",
       "version": "0.5.2",
       "date_release": "2026-12-12",
       "platform_ids": [
