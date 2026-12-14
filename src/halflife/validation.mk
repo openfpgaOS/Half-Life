@@ -13,20 +13,8 @@ QSIM ?= build/qsim/qsim
 QSIM_SOURCE ?= src/halflife/tools/qsim
 GAME_DATA ?= build/game-data
 VALVE ?=
-FRAGMENT_PROJECT ?= build/halflife-core
-FRAGMENT_GAMEPLAY ?= build/gpu-fragment-gameplay
-WIDE_GEOMETRY ?= 1
-POLYGON_OFFSET ?= 0
-FRAGMENT_PROFILE := $(if $(filter 1,$(POLYGON_OFFSET)),offset,$(if $(filter 1,$(WIDE_GEOMETRY)),wide,alpha))
-FRAGMENT_QSIM := build/qsim-$(FRAGMENT_PROFILE)-fast
-# The gameplay sweep models the staged core's GPU exactly: build_qsim.py reads
-# its Half-Life profile (extensions, fast texture bank, gc commands) from the
-# core's variant registry. FRAGMENT_QSIM keeps the name package_engine.py checks.
-FRAGMENT_SIM_FLAGS := --core "$(FRAGMENT_PROJECT)" --output $(FRAGMENT_QSIM)
-FRAGMENT_CLOCK_MHZ ?= 85
-FRAGMENT_FIT_SEED ?= 2
 SDK := src/sdk
-# Written by tools/bootstrap.py and tools/record_sdk_publish.py when the SDK is imported.
+# Written by tools/bootstrap.py when the SDK is imported or recorded.
 IMPORTED := src/halflife/.sdk-imported
 OBJ := build/obj
 ARCH := -march=rv32imafc -mabi=ilp32f
@@ -296,14 +284,14 @@ xash: $(IMPORTED)
 gpu:
 	$(MAKE) -C src/halflife elf RENDERER=gpu
 
-frame-texture-test: gpu
-	$(PYTHON) tools/test_frame_textures.py --qsim "$(FRAGMENT_QSIM)/qsim"
+frame-texture-test: gpu gpu-model
+	$(PYTHON) tools/test_frame_textures.py --qsim build/qsim-gpu/qsim
 
 # The release runs on the SDK runtime's os30 (src/halflife/vendor/sdk-runtime.json).
 # Its FPGA source is staged read-only from openfpgaCore, so build/qsim-gpu models
 # exactly the shipped profile and the RTL tests compile its macro list.
 SDK_CORE ?= build/sdk-os30-core
-.PHONY: sdk-core gpu-model gpu-rtl gpu-qualify
+.PHONY: sdk-core gpu-model gpu-rtl gpu-fragment-rtl gpu-qualify
 sdk-core:
 	$(PYTHON) tools/stage_sdk_core.py --out "$(SDK_CORE)"
 
@@ -318,52 +306,17 @@ gpu-rtl: gpu-model
 	$(PYTHON) tools/test_gpu_rtl.py --triangles --profile-project "$(SDK_CORE)"
 	$(PYTHON) tools/test_gpu_rtl.py --geometry --profile-project "$(SDK_CORE)"
 
+# The full Half-Life GPU (fragment, alpha and blend arithmetic) of the same core.
+gpu-fragment-rtl: gpu-model
+	$(PYTHON) tools/test_gpu_rtl.py --fragment-project "$(SDK_CORE)" --qsim-model build/qsim-gpu
+	$(PYTHON) tools/test_fragment_math_rtl.py --header "$(SDK_CORE)/src/fpga/targets/pocket/pocket_fragment.vh"
+
 # Release qualification of the GPU build; gpu-package then only packages
 # (it refuses receipts that do not match the exact ELF, model and RTL inputs).
 gpu-qualify: gpu-sweep gpu-rtl
 
 gpu-package:
 	$(PYTHON) tools/package_engine.py --renderer gpu
-
-.PHONY: gpu-fragment-core gpu-fragment-rtl gpu-fragment-sweep gpu-fragment-package gpu-fragment-stage gpu-fragment-copy gpu-fragment-check
-.PHONY: core core-clean core-publish
-# New cores come from src/halflife/vendor/core-pin.json (pinned openfpgaCore + Half-Life
-# profile + SDK kernel); FRAGMENT_PROJECT above stays the published core that
-# the current runtime/ pair and packages refer to.
-CORE_BUILD_DIR ?= build/halflife-core
-CORE_CLOCK_MHZ ?= 95
-CORE_MAKE = $(MAKE) -C src/halflife/fpga CORE_BUILD="$(abspath $(CORE_BUILD_DIR))" CLOCK_MHZ=$(CORE_CLOCK_MHZ)
-core gpu-fragment-core:
-	$(CORE_MAKE) all
-core-clean:
-	$(CORE_MAKE) clean
-core-publish:
-	$(CORE_MAKE) publish
-
-gpu-fragment-rtl:
-	$(PYTHON) tools/build_qsim.py --source "$(QSIM_SOURCE)" $(FRAGMENT_SIM_FLAGS)
-	$(PYTHON) tools/build_qsim.py --source "$(QSIM_SOURCE)" --alpha $(if $(filter 1,$(WIDE_GEOMETRY)),--wide) $(if $(filter 1,$(POLYGON_OFFSET)),--polygon-offset)
-	# test_gpu_rtl.py compares with the model of the core's exact profile.
-	$(PYTHON) tools/build_qsim.py --source "$(QSIM_SOURCE)" --core "$(FRAGMENT_PROJECT)"
-	$(PYTHON) tools/test_gpu_rtl.py --fragment-project "$(FRAGMENT_PROJECT)"
-	$(PYTHON) tools/test_fragment_math_rtl.py --header "$(FRAGMENT_PROJECT)/src/fpga/targets/pocket/pocket_fragment.vh"
-
-gpu-fragment-sweep: gpu
-	$(PYTHON) tools/build_qsim.py --source "$(QSIM_SOURCE)" $(FRAGMENT_SIM_FLAGS)
-	$(PYTHON) tools/simulate_game.py --renderer gpu --gpu-mode 1 --sweep --elf build/halflife-gpu.elf --qsim $(FRAGMENT_QSIM)/qsim --data-dir "$(GAME_DATA)" --out "$(FRAGMENT_GAMEPLAY)"
-	$(PYTHON) tools/measure_fragment_sweep.py "$(FRAGMENT_GAMEPLAY)"
-
-gpu-fragment-package:
-	$(PYTHON) tools/package_engine.py --renderer gpu --receipt "$(FRAGMENT_GAMEPLAY)/verification.json" --fragment-core "$(FRAGMENT_PROJECT)"
-
-gpu-fragment-stage: gpu-fragment-package
-	$(PYTHON) tools/stage_pocket.py --package build/halflife-fragment-pocket.zip --data-dir "$(GAME_DATA)" --out build/pocket-fragment-sd
-
-gpu-fragment-copy:
-	$(PYTHON) tools/deploy_pocket.py --source build/pocket-fragment-sd --package build/halflife-fragment-pocket.zip --sd "$(SDCARD)"
-
-gpu-fragment-check:
-	$(PYTHON) tools/deploy_pocket.py --source build/pocket-fragment-sd --package build/halflife-fragment-pocket.zip --sd "$(SDCARD)" --dry-run
 
 # The span renderer is retained for simulator comparisons. Normal SDK builds
 # select the GPU renderer, as does `make gpu`.
@@ -373,10 +326,9 @@ game:
 engine-test: game $(QSIM)
 	$(PYTHON) tools/simulate_engine.py --qsim "$(QSIM)"
 
-boot-test: game gpu $(QSIM)
-	# The GPU executable boots on the model of the staged core (true caps).
-	$(PYTHON) tools/build_qsim.py --source "$(QSIM_SOURCE)" $(FRAGMENT_SIM_FLAGS)
-	$(PYTHON) tools/test_boot_console.py --data-dir "$(GAME_DATA)" --gpu-qsim "$(FRAGMENT_QSIM)/qsim"
+boot-test: game gpu gpu-model $(QSIM)
+	# The GPU executable boots on the model of the shipped core (true caps).
+	$(PYTHON) tools/test_boot_console.py --data-dir "$(GAME_DATA)" --gpu-qsim build/qsim-gpu/qsim
 
 game-test: game $(QSIM)
 	$(PYTHON) tools/simulate_game.py --qsim "$(QSIM)" --data-dir "$(GAME_DATA)"

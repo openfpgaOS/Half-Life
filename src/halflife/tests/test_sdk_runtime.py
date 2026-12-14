@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'tools'))
-from bootstrap import BASE_PINS, FPGA_PUBLISH, SDK_RUNTIME, runtime_pins, runtime_receipt, verify_runtime
+from bootstrap import BASE_PINS, SDK_RUNTIME, runtime_pins, runtime_receipt, verify_runtime
 
 
 class SDKRuntimeTests(unittest.TestCase):
@@ -25,15 +25,11 @@ class SDKRuntimeTests(unittest.TestCase):
             self.pins[name] = hashlib.sha256(data).hexdigest()
             manifest.append(hashlib.md5(data).hexdigest() + '  ./pocket/' + name)
         (self.root / 'runtime/MANIFEST').write_text('\n'.join(manifest) + '\n')
-        self.publish = {'runtime': self.pins, 'fpga_qualification': {
-            'passed': True, 'timing_met': True, 'assembly_met': True, 'memory_init_met': True,
-            'bitstream_sha256': self.pins['os30.rbf_r']}}
-        self.write_publish()
+        receipt = {'kind': 'openfpgaSDK runtime', 'runtime': self.pins, 'sdk': {'commit': 'sdk'},
+                   'core': {'commit': 'core', 'timing': {'all_checks_pass': True}}}
+        (self.root / SDK_RUNTIME).write_text(json.dumps(receipt))
 
-    def write_publish(self):
-        (self.root / 'src/halflife/vendor/sdk-publish.json').write_text(json.dumps(self.publish))
-
-    def test_matched_make_publish_is_accepted(self):
+    def test_matched_runtime_is_accepted(self):
         verify_runtime(self.root)
         self.assertEqual(runtime_pins(self.root), self.pins)
 
@@ -51,16 +47,6 @@ class SDKRuntimeTests(unittest.TestCase):
         path.write_text('\n'.join(v for v in path.read_text().splitlines() if not v.endswith('/loader.bin')))
         with self.assertRaisesRegex(ValueError, 'publish manifest mismatch: loader.bin'):
             verify_runtime(self.root)
-
-    def test_unqualified_or_different_fpga_rejected(self):
-        for field, value in (('memory_init_met', False), ('bitstream_sha256', '0' * 64)):
-            original = self.publish['fpga_qualification'][field]
-            self.publish['fpga_qualification'][field] = value
-            self.write_publish()
-            with self.assertRaisesRegex(ValueError, 'not qualified'):
-                verify_runtime(self.root)
-            self.publish['fpga_qualification'][field] = original
-
 
 class SDKRuntimeReceiptTests(unittest.TestCase):
     """The release runtime is the unmodified SDK set (src/halflife/vendor/sdk-runtime.json)."""
@@ -82,15 +68,6 @@ class SDKRuntimeReceiptTests(unittest.TestCase):
         verify_runtime(self.ROOT)
         self.assertEqual(runtime_pins(self.ROOT), self.receipt['runtime'])
         self.assertEqual(runtime_receipt(self.ROOT), self.ROOT / SDK_RUNTIME)
-
-    def test_fpga_publish_takes_precedence(self):
-        publish = {'runtime': dict(self.receipt['runtime'], **{'os30.rbf_r': '1' * 64}),
-                   'fpga_qualification': {'passed': True, 'timing_met': True, 'assembly_met': True,
-                                          'memory_init_met': True, 'bitstream_sha256': '1' * 64}}
-        (self.root / FPGA_PUBLISH).write_text(json.dumps(publish))
-        self.assertEqual(runtime_pins(self.root)['os30.rbf_r'], '1' * 64)
-        with self.assertRaisesRegex(ValueError, 'runtime hash mismatch: os30.rbf_r'):
-            verify_runtime(self.root)
 
     def test_other_sdk_image_rejected(self):
         (self.root / 'runtime/pocket/os30.rbf_r').write_bytes(b'an image from another SDK')

@@ -5,6 +5,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import shutil
 import subprocess
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -18,7 +19,7 @@ def main():
     args=parser.parse_args()
     if args.header is None:
         if args.fragment_project is None:
-            raise SystemExit("pass --fragment-project (the header lives in the pinned openfpgaCore tree) or --header")
+            raise SystemExit("pass --fragment-project (a staged core such as build/sdk-os30-core) or --header")
         args.header=args.fragment_project/"src/fpga/targets/pocket/pocket_fragment.vh"
     header=args.header.resolve()
     text=header.read_text()
@@ -55,6 +56,8 @@ endmodule
     command=["verilator","--cc","--exe","--build","-j","4","-Wno-fatal",
              "--top-module","fragment_math","--Mdir",str(output/"obj"),
              "-CFLAGS","-O2 -I"+str(ROOT/"src/halflife/renderer/gpu"),str(source),str(driver)]
+    # Verilator reuses a generated makefile, which may name an old driver path.
+    shutil.rmtree(output/"obj",ignore_errors=True)
     with (output/"build.log").open("w") as log:
         subprocess.run(command,stdout=log,stderr=subprocess.STDOUT,check=True)
     result=subprocess.run([str(output/"obj/Vfragment_math")],capture_output=True,text=True,check=True)

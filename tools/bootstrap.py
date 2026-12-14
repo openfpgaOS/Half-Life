@@ -23,11 +23,8 @@ BASE_PINS = {
 }
 
 
-# The release runtime is the unmodified SDK set, described by SDK_RUNTIME. A
-# Half-Life FPGA publish (tools/record_sdk_publish.py, the fragment-core flow)
-# writes FPGA_PUBLISH and then takes precedence, as it replaces runtime/pocket.
+# The release runtime is the unmodified SDK set, described by SDK_RUNTIME.
 SDK_RUNTIME = "src/halflife/vendor/sdk-runtime.json"
-FPGA_PUBLISH = "src/halflife/vendor/sdk-publish.json"
 
 
 def _hex_pins(pins, what):
@@ -51,26 +48,14 @@ def sdk_runtime_pins(receipt):
 
 
 def receipt_pins(receipt):
-    """Pins of either receipt kind, as packaged in Verification/sdk-runtime.json."""
-    return published_pins(receipt) if "fpga_qualification" in receipt else sdk_runtime_pins(receipt)
+    """Pins of the receipt packaged in Verification/sdk-runtime.json."""
+    return sdk_runtime_pins(receipt)
 
 
 def runtime_receipt(root=ROOT):
     """Path of the receipt that describes runtime/pocket, or None."""
-    for name in (FPGA_PUBLISH, SDK_RUNTIME):
-        if (Path(root) / name).exists():
-            return Path(root) / name
-    return None
-
-
-def published_pins(published):
-    """Validate the runtime hashes and qualification in a Make publish receipt."""
-    pins = _hex_pins(published.get("runtime"), "SDK runtime publish receipt")
-    qualification = published.get("fpga_qualification", {})
-    if (not all(qualification.get(k) for k in ("passed", "timing_met", "assembly_met", "memory_init_met"))
-            or qualification.get("bitstream_sha256") != pins["os30.rbf_r"]):
-        raise ValueError("Published SDK FPGA is not qualified")
-    return pins
+    path = Path(root) / SDK_RUNTIME
+    return path if path.exists() else None
 
 
 def runtime_pins(root=ROOT):
@@ -82,19 +67,6 @@ def runtime_pins(root=ROOT):
 
 
 PINS = runtime_pins()
-
-
-def kernel_pins(root=ROOT):
-    """SDK kernel files the pinned FPGA core pairs with (src/halflife/vendor/core-pin.json).
-
-    These are inputs of the next core build, not the port's deployed runtime:
-    runtime/pocket keeps the kernel matched to the FPGA image it ships with
-    until a build from the pin replaces both together."""
-    pin = Path(root) / "src/halflife/vendor/core-pin.json"
-    return dict(json.loads(pin.read_text())["kernel"]["files"]) if pin.exists() else {}
-
-
-KERNEL_PINS = kernel_pins()
 
 
 def digest(path):
@@ -112,21 +84,6 @@ def verify_runtime(root=ROOT):
         path = root / "runtime/pocket" / name
         if digest(path) != expected:
             raise ValueError("SDK runtime hash mismatch: " + name)
-        if hashlib.md5(path.read_bytes()).hexdigest() != manifest.get("pocket/" + name):
-            raise ValueError("SDK publish manifest mismatch: " + name)
-
-
-def verify_sdk_kernel(source):
-    """The SDK must publish exactly the kernel the core pin pairs with."""
-    manifest = {}
-    for line in (Path(source) / "runtime/MANIFEST").read_text().splitlines():
-        if line and not line.startswith("#"):
-            checksum, name = line.split()
-            manifest[name.removeprefix("./")] = checksum
-    for name, expected in KERNEL_PINS.items():
-        path = Path(source) / "runtime/pocket" / name
-        if digest(path) != expected:
-            raise ValueError("SDK kernel differs from src/halflife/vendor/core-pin.json: " + name)
         if hashlib.md5(path.read_bytes()).hexdigest() != manifest.get("pocket/" + name):
             raise ValueError("SDK publish manifest mismatch: " + name)
 
@@ -204,7 +161,6 @@ def main():
         record(args.source.resolve())
         return
     source = args.source.resolve()
-    verify_sdk_kernel(source)
     # The SDK root Makefile is a distributed entry point, not a port-specific
     # wrapper. Copy it along with the examples used by its bare clean target.
     paths = [source / "Makefile"]
@@ -216,8 +172,8 @@ def main():
     for directory in ("src/tools/phdp",):
         paths += [p for p in (source / directory).iterdir()
                   if p.name in ("Makefile", "REUSE.toml") or p.suffix in (".c", ".h", ".md")]
-    # runtime/ is not copied: the port's runtime/pocket set (FPGA + kernel +
-    # loader) is published together by the FPGA flow, never mixed from the SDK.
+    # runtime/ is the SDK's published set, taken whole with its MANIFEST.
+    paths += list((source / "runtime").rglob("*"))
     paths += [source / name for name in ("tools/sdk-container.sh", "tools/oci.sh", "tools/docker/Dockerfile.firmware")]
     paths = sorted(p for p in paths if p.is_file() and not p.is_symlink()
                    and "__pycache__" not in p.parts)
@@ -232,10 +188,9 @@ def main():
     commit = subprocess.check_output(["git", "-C", str(source), "rev-parse", "HEAD"], text=True).strip()
     dirty = subprocess.check_output(["git", "-C", str(source), "status", "--porcelain", "-uno"], text=True).splitlines()
     receipt = {"reference": str(source), "commit": commit, "dirty": dirty,
-               "files": hashes, "runtime": runtime_pins(), "kernel": KERNEL_PINS,
+               "files": hashes, "runtime": runtime_pins(),
                "qualification": "SDK provenance; Half-Life hardware performance requires device testing"}
     (ROOT / "src/halflife/vendor/reference.json").write_text(json.dumps(receipt, indent=2) + "\n")
-    # src/halflife/vendor/sdk-publish.json records the port's own FPGA publish; keep it.
     (ROOT / "src/halflife/.sdk-imported").write_text(commit + "\n")
     print(f"Copied {len(hashes)} SDK/runtime files from {source}")
 

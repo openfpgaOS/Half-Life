@@ -59,7 +59,7 @@ differ.
 Do not run `make` here: `env.c` and `gpu.c` include the installed files above.
 
 ```
-python3 tools/build_qsim.py --core build/halflife-core     # exact model of a staged core
+python3 tools/build_qsim.py --core build/sdk-os30-core    # exact model of a staged core
 python3 tools/build_qsim.py --alpha --wide --fast-textures      # an explicit feature set
 ```
 

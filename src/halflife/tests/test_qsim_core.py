@@ -77,10 +77,10 @@ class CoreProfileTests(unittest.TestCase):
         self.assertEqual(built["gpu.c"], files["gpu.c"])                     # every extension present
         self.assertTrue(all(features.values()))
 
-    @unittest.skipUnless((ROOT / "build/halflife-core/src/fpga").is_dir(), "no staged core")
+    @unittest.skipUnless((ROOT / "build/sdk-os30-core/src/fpga").is_dir(), "run make -C src/halflife sdk-core first")
     def test_staged_core_rules_are_the_reviewed_ones(self):
         import core_profile
-        project = ROOT / "build/halflife-core"
+        project = ROOT / "build/sdk-os30-core"
         macros, _ = core_profile.macros(project)
         build_qsim.check_core(project, macros)
         self.assertEqual(build_qsim.core_hw_features(macros), 0x23136753)

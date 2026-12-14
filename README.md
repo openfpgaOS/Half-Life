@@ -70,8 +70,8 @@ make test    CORE=halflife    # host and simulator tests
 make package CORE=halflife    # release ZIP in releases/pocket/ (no Valve data)
 ```
 
-`make package` needs a passing gameplay sweep for the exact ELF
-(`make -C src/halflife gpu-sweep`, which uses the data from `prepare-data`).
+`make package` needs a passing gameplay sweep and RTL check for the exact ELF
+(`make -C src/halflife gpu-qualify`, which uses the data from `prepare-data`).
 
 This repository is a fork of the openfpgaOS SDK. The game lives in
 `src/halflife/`; `src/sdk/`, `src/apps/`, `scripts/`, `tools/qsim/` and

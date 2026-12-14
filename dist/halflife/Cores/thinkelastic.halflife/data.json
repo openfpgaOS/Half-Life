@@ -4,7 +4,7 @@
     "data_slots": [
       {
         "id": 0,
-        "name": "Half-Life development",
+        "name": "Game",
         "required": true,
         "parameters": 275,
         "extensions": [

@@ -122,7 +122,7 @@ class DeploymentTests(unittest.TestCase):
         self.assertGreater(result["pending_bytes"], 0)
         self.assertFalse((self.card / "Cores/thinkelastic.halflife").exists())
 
-    def make_package(self, fragment=False, qualified=True):
+    def make_package(self):
         sha = lambda data: hashlib.sha256(data).hexdigest()
         files = {p.relative_to(self.source).as_posix(): p.read_bytes()
                  for p in self.source.rglob("*") if p.is_file() and p.name != "hlvalve.pak"}
@@ -134,36 +134,17 @@ class DeploymentTests(unittest.TestCase):
             "passed": True, "elf_sha256": sha(files[common + "halflife.elf"]),
             "assets": {"hlvalve.pak": sha((self.source / common / "hlvalve.pak").read_bytes())}
         }).encode()
-        if fragment:
-            files["Cores/thinkelastic.halflife/os30.rbf_r"] = b"TEST ONLY: qualified FPGA fixture"
-            files["Verification/fpga-sources.json"] = b'{"test_fixture": true}\n'
-            files["Verification/fpga-qualification.json"] = json.dumps({
-                "passed": qualified, "timing_met": qualified, "assembly_met": qualified,
-                "worst_slack_ns": 0.028,
-                "source_receipt_sha256": sha(files["Verification/fpga-sources.json"]),
-                "bitstream_sha256": sha(files["Cores/thinkelastic.halflife/os30.rbf_r"])
-            }).encode()
-            # A fragment core ships with its own Make publish receipt (the
-            # fragment flow's tools/record_sdk_publish.py), not the SDK's.
-            bitstream = sha(files["Cores/thinkelastic.halflife/os30.rbf_r"])
-            files["Verification/sdk-runtime.json"] = json.dumps({
-                "runtime": dict(PINS, **{"os30.rbf_r": bitstream}),
-                "core_source_receipt_sha256": sha(files["Verification/fpga-sources.json"]),
-                "fpga_qualification": {"passed": True, "timing_met": True, "assembly_met": True,
-                                       "memory_init_met": True, "bitstream_sha256": bitstream}}).encode()
-        files["manifest.json"] = json.dumps({"fpga_fragment_extension": fragment,
+        files["manifest.json"] = json.dumps({
             "files": {name: sha(data) for name, data in files.items()}}).encode()
         package = self.source.parent / "package.zip"
         with zipfile.ZipFile(package, "w") as archive:
             for name, data in files.items(): archive.writestr(name, data)
         return package
 
-    def test_fragment_package_deploy_and_mixed_build_rejection(self):
-        package = self.make_package(fragment=True)
+    def test_package_deploy_and_mixed_build_rejection(self):
+        package = self.make_package()
         staged = self.source.parent / "staged"
         stage(package, self.source / "Assets/halflife/common", staged)
-        with self.assertRaisesRegex(ValueError, "Runtime hash mismatch"):
-            install(staged, self.card)
         result = install(staged, self.card, package=package)
         self.assertNotIn("README.txt", result["files"])
         self.assertEqual(install(staged, self.card, package=package)["changed_files"], [])
@@ -171,141 +152,6 @@ class DeploymentTests(unittest.TestCase):
         with patch("deploy_pocket.shutil.copyfileobj", side_effect=AssertionError("mixed build installed")), \
              self.assertRaisesRegex(ValueError, "Staged files differ"):
             install(staged, self.card, package=package)
-
-    def test_unqualified_fragment_package_cannot_install(self):
-        package = self.make_package(fragment=True, qualified=False)
-        staged = self.source.parent / "staged"
-        stage(package, self.source / "Assets/halflife/common", staged)
-        with self.assertRaisesRegex(ValueError, "has not passed"):
-            install(staged, self.card, package=package)
-        self.assertFalse((self.card / "Cores/thinkelastic.halflife").exists())
-
-    def make_experimental_package(self, corrupt=None, offset=False, fetch=False, indexed=False):
-        package = self.make_package()
-        sha = lambda data: hashlib.sha256(data).hexdigest()
-        encode = lambda value: json.dumps(value).encode()
-        with zipfile.ZipFile(package) as archive:
-            files = {name: archive.read(name) for name in archive.namelist() if name != "manifest.json"}
-        files["Cores/thinkelastic.halflife/os30.rbf_r"] = b"TEST ONLY: experimental FPGA"
-        files["Verification/fpga-sources.json"] = encode({"test_fixture": True, "polygon_offset": offset,
-                                                        "geometry_fetch": fetch})
-        if offset or fetch:
-            files["Verification/qsim-source.json"] = encode({"polygon_offset": offset and corrupt != "offset-model",
-                                                            "geometry_fetch": fetch and corrupt != "fetch-model",
-                                                            "indexed_fetch": indexed and corrupt != "indexed-model"})
-            files["Verification/fragment-offload.json"] = encode({
-                "passed": True,
-                "geometry_fetch_verified": fetch and corrupt != "fetch-probe",
-                "indexed_fetch_verified": indexed and corrupt != "indexed-probe",
-                "elf_sha256": sha(files["Assets/halflife/common/halflife.elf"]),
-                "gameplay_receipt_sha256": "0" * 64 if corrupt == "offset-gameplay" else sha(files["Verification/gameplay.json"])
-            })
-        qualification = {"passed": False, "timing_met": False, "assembly_met": True,
-                         "memory_init_met": True, "cpu_gpu_clock_mhz": 100,
-                         "fit_summary": "Fitter Status : Successful", "worst_slack_ns": -1.103,
-                         "source_receipt_sha256": sha(files["Verification/fpga-sources.json"])}
-        files["Verification/fpga-qualification.json"] = encode(qualification)
-        experiment = dict(qualification, experimental=True,
-                          qualification_sha256=sha(files["Verification/fpga-qualification.json"]),
-                          bitstream_sha256=sha(files["Cores/thinkelastic.halflife/os30.rbf_r"]))
-        files["Verification/fpga-experiment.json"] = encode(experiment)
-        files["Verification/rtl-test.json"] = b'{"passed": true}\n'
-        build = {"build_completed": True, "cpu_gpu_clock_mhz": 100, "timing_closed_at_100mhz": False,
-                 "indexed_fetch": indexed,
-                 "experiment_receipt_sha256": sha(files["Verification/fpga-experiment.json"]),
-                 "qualification_sha256": experiment["qualification_sha256"],
-                 "source_receipt_sha256": experiment["source_receipt_sha256"],
-                 "bitstream_sha256": experiment["bitstream_sha256"],
-                 "os_sha256": PINS["os.bin"], "loader_sha256": PINS["loader.bin"],
-                 "rtl_tests": {"rtl-test": {"passed": True, "sha256": sha(files["Verification/rtl-test.json"])}}}
-        if fetch:
-            for name in ('gpu-fetch-rtl', 'geometry-fetch-rtl'):
-                files['Verification/' + name + '.json'] = b'{"passed": true}\n'
-                build['rtl_tests'][name] = dict(passed=True, sha256=sha(files['Verification/' + name + '.json']))
-            if corrupt == 'fetch-rtl':
-                del build['rtl_tests']['geometry-fetch-rtl']
-        if corrupt == "firmware":
-            build["os_sha256"] = "0" * 64
-        elif corrupt == "bitstream":
-            files["Cores/thinkelastic.halflife/os30.rbf_r"] = b"another FPGA build"
-        elif corrupt == "rtl":
-            files["Verification/rtl-test.json"] = b'{"passed": false}\n'
-        elif corrupt == "qualification":
-            qualification["assembly_met"] = False
-            files["Verification/fpga-qualification.json"] = encode(qualification)
-        files["Verification/fpga-build.json"] = encode(build)
-        manifest = {"fpga_fragment_extension": True, "fpga_experimental": True,
-                    "fpga_polygon_offset": offset and corrupt != "offset-feature",
-                    "fpga_geometry_fetch": fetch and corrupt != "fetch-feature",
-                    "fpga_indexed_fetch": indexed and corrupt != "indexed-feature",
-                    "cpu_gpu_clock_mhz": 100, "files": {name: sha(data) for name, data in files.items()}}
-        with zipfile.ZipFile(package, "w") as archive:
-            for name, data in files.items(): archive.writestr(name, data)
-            archive.writestr("manifest.json", encode(manifest))
-        return package
-
-    def test_experimental_deploy_requires_explicit_selection_and_keeps_timing_failure(self):
-        package = self.make_experimental_package()
-        staged = self.source.parent / "staged"
-        stage(package, self.source / "Assets/halflife/common", staged)
-        with self.assertRaisesRegex(ValueError, "requires --experimental"):
-            install(staged, self.card, package=package)
-        result = install(staged, self.card, package=package, experimental=True)
-        self.assertTrue(result["experimental"])
-        self.assertEqual(install(staged, self.card, package=package, experimental=True)["changed_files"], [])
-        self.assertEqual(self.save.read_bytes(), b"existing save must survive")
-        with zipfile.ZipFile(package) as archive:
-            self.assertFalse(json.loads(archive.read("Verification/fpga-qualification.json"))["timing_met"])
-
-    def test_experimental_deploy_rejects_mixed_builds_and_stale_test_evidence(self):
-        for corrupt in ("firmware", "bitstream", "rtl", "qualification"):
-            with self.subTest(corrupt=corrupt), self.assertRaises(ValueError):
-                package_payloads(self.make_experimental_package(corrupt), experimental=True)
-
-    def test_experimental_flag_does_not_override_normal_failed_qualification(self):
-        with self.assertRaisesRegex(ValueError, "has not passed"):
-            package_payloads(self.make_package(fragment=True, qualified=False), experimental=True)
-
-    def test_polygon_offset_requires_matching_gpu_model_and_gameplay(self):
-        package_payloads(self.make_experimental_package(offset=True), experimental=True)
-        for corrupt in ("offset-feature", "offset-model", "offset-gameplay"):
-            with self.subTest(corrupt=corrupt), self.assertRaises(ValueError):
-                package_payloads(self.make_experimental_package(corrupt, offset=True), experimental=True)
-
-    def test_geometry_fetch_requires_matching_model_probes_and_rtl(self):
-        package_payloads(self.make_experimental_package(offset=True, fetch=True), experimental=True)
-        for corrupt in ('fetch-feature', 'fetch-model', 'fetch-probe', 'fetch-rtl'):
-            with self.subTest(corrupt=corrupt), self.assertRaises(ValueError):
-                package_payloads(self.make_experimental_package(corrupt, offset=True, fetch=True), experimental=True)
-
-    def test_indexed_fetch_requires_engine_matching_model_and_probe(self):
-        package_payloads(self.make_experimental_package(offset=True, fetch=True, indexed=True), experimental=True)
-        for corrupt in ('indexed-feature', 'indexed-model', 'indexed-probe'):
-            with self.subTest(corrupt=corrupt), self.assertRaises(ValueError):
-                package_payloads(self.make_experimental_package(corrupt, offset=True, fetch=True, indexed=True), experimental=True)
-        with self.assertRaisesRegex(ValueError, 'requires the geometry-fetch engine'):
-            package_payloads(self.make_experimental_package(offset=True, indexed=True), experimental=True)
-
-    def test_fragment_cannot_be_paired_with_another_firmware_publish(self):
-        package = self.make_package(fragment=True)
-        with zipfile.ZipFile(package) as archive:
-            files = {name: archive.read(name) for name in archive.namelist() if name != 'manifest.json'}
-        fpga = json.loads(files['Verification/fpga-qualification.json'])
-        pins = dict(PINS, **{'os30.rbf_r': fpga['bitstream_sha256']})
-        files['Verification/sdk-runtime.json'] = json.dumps({
-            'runtime': pins, 'core_source_receipt_sha256': '0' * 64,
-            'fpga_qualification': dict(fpga, memory_init_met=True)
-        }).encode()
-        files['manifest.json'] = json.dumps({'fpga_fragment_extension': True,
-            'files': {name: hashlib.sha256(data).hexdigest() for name, data in files.items()}}).encode()
-        with zipfile.ZipFile(package, 'w') as archive:
-            for name, data in files.items():
-                archive.writestr(name, data)
-        staged = self.source.parent / 'staged'
-        stage(package, self.source / 'Assets/halflife/common', staged)
-        with self.assertRaisesRegex(ValueError, 'from different builds'):
-            install(staged, self.card, package=package)
-        self.assertFalse((self.card / 'Cores/thinkelastic.halflife').exists())
 
     def test_staging_also_skips_unchanged_payloads_and_game_data(self):
         package = self.make_package()
