@@ -77,6 +77,11 @@ uint32_t hlp_gc_info[8];
 uint32_t hlp_fragment_state[3];
 int hlp_fragment_state_valid;
 static unsigned hlp_fragment_fog_serial;
+/* Clears HLP_FRAGMENT_FOG on a core that uses this control bit for a constant
+ * screen tint (GPU_STATUS bit 22, os30 of core 1.1.0). Such a core has no
+ * distance fog, and with the bit set it would paint every pixel in the fog
+ * colour. Cores with neither ignore the bit. */
+static uint32_t hlp_fragment_control_mask=~0u;
 int32_t hlp_fragment_depth_bias;
 int hlp_offset_enabled;
 static int hlp_offset_factor;
@@ -459,6 +464,7 @@ OFQ2_Init(int fb_stride)
 	}
 	if ((ofq2_caps & OFQ2_CAP_VERT_TRI_RGB) && (geometry_status & (1u << 12)))
 		ofq2_caps |= HLP_GPU_CAP_FRAGMENT;
+	hlp_fragment_control_mask = (geometry_status & (1u << 22)) ? ~64u : ~0u;
 	if ((ofq2_caps & HLP_GPU_CAP_FRAGMENT) && (geometry_status & (1u << 13)))
 		ofq2_caps |= HLP_GPU_CAP_ALPHA_PLANE;
 	if ((ofq2_caps & OFQ2_CAP_GEOMETRY_WORKER) && (geometry_status & (1u << 14)))
@@ -1460,6 +1466,7 @@ void HLP_GPU_DisableCapabilities(uint32_t mask) { ofq2_caps &= ~mask; }
 OF_FASTTEXT void HLP_GPU_SetFragmentStateEmit(uint32_t control,uint32_t fog_rg,uint32_t fog_b)
 {
     if(!OFQ2_Supports(HLP_GPU_CAP_FRAGMENT))return;
+    control&=hlp_fragment_control_mask;
     if(hlp_fragment_state_valid&&hlp_fragment_state[0]==control&&
        hlp_fragment_state[1]==fog_rg&&hlp_fragment_state[2]==fog_b)return;
     _gpu_stream_reserve_words(4u);

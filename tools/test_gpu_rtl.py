@@ -64,7 +64,7 @@ def main():
     test_fpga = args.core.resolve() / "src/fpga"
     inputs = [test_fpga / "test" / n for n in ("tb_gpu.v", "altsyncram_stub.v", "tb_gpu_acceptance_main.cpp", "doom_capture_replay.h")]
     # Newer acceptance benches include the os30 truecolor blend checks (GPU_TEST_TRUECOLOR).
-    inputs += [p for p in (test_fpga / "test/gpu_os30_blend.h",) if p.is_file()]
+    inputs += [p for p in (test_fpga / "test/gpu_os30_blend.h", test_fpga / "test/gpu_rc_fast_clear.h") if p.is_file()]
     if project:
         inputs += core_profile.gpu_sources(project)
         inputs += [ROOT/"src/halflife/tests/gpu_fast_texture.vh", *profile_files]
@@ -116,6 +116,7 @@ def main():
     if offset: macros.append("HLP_RTL_POLYGON_OFFSET")
     if fetch: macros.append("HLP_RTL_FETCH")
     if project:macros.append("HLP_RTL_CPU_RING")
+    if "INCLUDE_SCREEN_TINT" in core_macros:macros.append("HLP_RTL_SCREEN_TINT")
     params = dict(INCLUDE_COMPACT_SPAN=0, INCLUDE_COLUMN_LIST=0, GPU_EW_PARALLEL_DIVS=0,
                   INCLUDE_PARAM_TRI=0, INCLUDE_VERT_TRI=1, INCLUDE_PARAM_TRI_RECS=0,
                   GPU_Z_READ_WINDOW=4, GPU_CB_READ_WINDOW=2, INCLUDE_DIRECT_COLOR=1, INCLUDE_COMBINE=1,
