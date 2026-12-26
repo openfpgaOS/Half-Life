@@ -58,6 +58,12 @@ precedence = "override"
 SPDX-FileCopyrightText = "Third-party tracker modules / MIDI songs; rights belong to their respective composers"
 SPDX-License-Identifier = "LicenseRef-ThirdParty-Media"
 
+[[annotations]]
+path = "dist/halflife/Platforms/_images/halflife.bin"
+precedence = "override"
+SPDX-FileCopyrightText = "Adapted from Half-Life artwork (c) Valve Corporation"
+SPDX-License-Identifier = "LicenseRef-ThirdParty-Media"
+
 # ===== FatFs (vendored, pristine — ChaN R0.15a) =============================
 [[annotations]]
 path = "src/sdk/platforms/mister/fatfs/**"
