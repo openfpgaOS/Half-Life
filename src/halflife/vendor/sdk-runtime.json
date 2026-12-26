@@ -1,48 +1,52 @@
 {
   "kind": "openfpgaSDK runtime",
-  "description": "The Pocket runtime Half-Life ships: the unmodified openfpgaSDK 1.0.0 set in runtime/pocket. Since SDK 0.9.10 the standard os30 is the Half-Life GPU profile, so the port no longer builds or publishes its own FPGA image.",
+  "description": "The Pocket runtime Half-Life ships: the unmodified openfpgaSDK 1.1.0 set in runtime/pocket. Since SDK 0.9.10 the standard os30 is the Half-Life GPU profile, so the port no longer builds or publishes its own FPGA image.",
   "sdk": {
     "repository": "../openfpgaSDK",
-    "commit": "efc9f8794bf0616b881fbf07669f5f4e1c98db39",
-    "release_commit": "792677f75d6bdf9cdc7f35967c3912399f9cb80f",
-    "sdk_version": "1.0.0",
-    "api_version": "1.0.0",
-    "os_version": "1.0.0"
+    "commit": "53606702f61813c6e2d5076d99bf02dafc7a5317",
+    "release_commit": "53606702f61813c6e2d5076d99bf02dafc7a5317",
+    "sdk_version": "1.1.0",
+    "api_version": "1.1.0",
+    "os_version": "1.1.0"
   },
   "core": {
     "repository": "../openfpgaCore",
-    "commit": "07c39ccb10cadc94bfb51a81e69b328e5a2da1d7",
-    "core_version": "1.0.0",
+    "commit": "f24d8d95dc5b92a315d13e4b21a98d06eb0cfbf2",
+    "core_version": "1.1.0",
     "variant": "os30",
     "profile": [
       "VARIANT=os30",
       "OS30_HALFLIFE=1",
       "OS30_OPTIMIZED=1",
-      "AUDIO_BANK=1"
+      "AUDIO_BANK=1",
+      "FASTPATH=1",
+      "SDRAM_142=1"
     ],
-    "fitter_seed": 46,
+    "fitter_seed": 1,
     "cpu_gpu_clock_mhz": 95,
     "timing": {
-      "setup_slack_ns": 0.07,
+      "setup_slack_ns": 0.135,
       "setup_tns_ns": 0.0,
-      "hold_slack_ns": 0.021,
-      "all_checks_pass": true
+      "hold_slack_ns": 0.094,
+      "all_checks_pass": false,
+      "internal_checks_pass": true,
+      "unsigned_paths": "SDRAM pins: not signed off on paper at 142.5 MHz; clock phase and read point from a 30 minute memory test on one Pocket (29 of 48 phases without errors)"
     },
-    "firmware_mif_sha256": "6d770f957959e5d6ad251203522416195852bf05e3e943d55b8657d9e2223fce",
+    "firmware_mif_sha256": "f00897995f13b5460908aa73bad1ed77c2aef0c1dad5244aee816358d17287d3",
     "evidence": [
-      "openfpgaCore a30063f (seed 46: all 144 checks pass, setup +0.070 ns, hold +0.021 ns)",
-      "openfpgaCore 07c39cc (core 1.0.0 release)",
-      "openfpgaSDK 792677f (SDK 1.0.0 release, runtime/MANIFEST)"
-    ]
+      "openfpgaCore 1.1.0 (os30 seed 1: setup +0.135 ns, hold +0.094 ns inside the FPGA)",
+      "openfpgaSDK 1.1.0 (runtime/MANIFEST)"
+    ],
+    "sdram_clock_mhz": 142.5
   },
   "runtime": {
-    "os30.rbf_r": "4c55f9c3fe5076ea813d864a899356ff1fc9f8da19bfebb17f20b545a1dffb18",
-    "os.bin": "519242ad52fdfd696f4dfc962d204dceea579a077f426ae3dbca7d55abfb8e59",
+    "os30.rbf_r": "ace53fa3e6c93e3265ae5ddfb5b82cea79cc4f79dd436407596c33a42dcc3b0e",
+    "os.bin": "1eb00b5ba253c25411d335ca85e8970635032f865d7f92ac1f2816c4eac914c6",
     "loader.bin": "fc1f8d37eb0fb322006b4428f0b59d2801c9b74978bd3f24103f5f9bbfca3c99"
   },
   "manifest_md5": {
-    "pocket/os30.rbf_r": "6039fdfd079b018f60dcf0d75b0dda99",
-    "pocket/os.bin": "069d5ad5ca01dbdb2e2a61deb301d085",
+    "pocket/os30.rbf_r": "5df55785c16430ca262f6c1ea3fc4085",
+    "pocket/os.bin": "3acbfef16b12c614d446639589819654",
     "pocket/loader.bin": "48c625e82daf68d14680893ac8cb27af"
   },
   "physical_pocket_verified": false

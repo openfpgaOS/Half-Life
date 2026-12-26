@@ -113,6 +113,24 @@ TIMING_ONLY = {
     # AUDIO_BANK=1: each mixer voice keeps one 32-byte line of immutable PCM;
     # the same samples, read from SDRAM less often.
     "INCLUDE_AUDIO_MIXER_BANK",
+    # FASTPATH=1 (core 1.1.0, fastpath/fastpath.mk): shorter CPU, SDRAM and
+    # texture memory paths and a GPU that waits less, with the same pixels;
+    # openfpgaCore checks the GPU with gpu-fastpath-os30.
+    "INCLUDE_FASTPATH", "INCLUDE_SDRAM_OVERLAP", "INCLUDE_CPU_PORT2", "INCLUDE_SDRAM_FASTCMD",
+    "INCLUDE_LINE_WRAP", "INCLUDE_DATA_NO_RESET", "INCLUDE_GPU_STALL_REGS", "INCLUDE_SHORT_PATHS",
+    "INCLUDE_SHORT_PATHS2", "INCLUDE_SDRAM_TIMING", "INCLUDE_LEAN_QUEUES", "INCLUDE_LEAN_CDC",
+    "INCLUDE_LEAN_INPUT", "INCLUDE_IO_POST", "INCLUDE_RING_PUSH", "INCLUDE_WR_TRIM",
+    "INCLUDE_SDRAM_WRITE_PIPE", "OS30_CPU_IDS", "GPU_WQ_ENTRIES=32", "INCLUDE_GPU_WQ_YIELD",
+    "INCLUDE_GPU_FASTPATH", "INCLUDE_RC_QUICK_CLEAR", "INCLUDE_RC_EARLY_FILL", "INCLUDE_RC_READ_FIRST",
+    "INCLUDE_GPU_READ_PASS", "INCLUDE_TEX_FAST_START", "INCLUDE_TEX_FAST_DATA", "INCLUDE_TEX_QUEUE_DEEP",
+    "INCLUDE_GEOM_PIPE", "INCLUDE_VTX_THROUGH", "INCLUDE_DERIVE_PIPELINE", "INCLUDE_TRI_EARLY",
+    "INCLUDE_SPAN_EARLY", "INCLUDE_EW_SKIP_ZEROS", "INCLUDE_EW_EARLY", "INCLUDE_PERSP_PAIR",
+    # SDRAM_142=1: SDRAM at 142.5 MHz.
+    "INCLUDE_SDRAM_SHORT", "INCLUDE_SDRAM_SHORT2", "INCLUDE_SCAN_CALC_PIPE", "INCLUDE_RC_FIRST_LEN",
+    "OS30_FIT_MARGIN_PS=300",
+    # Commands a program has to ask for, and Half-Life does not: depth clears
+    # marked as GPU only, and the constant screen tint.
+    "INCLUDE_RC_FAST_CLEAR", "INCLUDE_SCREEN_TINT",
 }
 # Hardware the model has no counterpart for and the guest cannot observe
 # through it: the UART (GC_NO_UART removes it), the SM64 raw-LOAD alias view

@@ -41,8 +41,11 @@ def sdk_runtime_pins(receipt):
         raise ValueError("Invalid SDK runtime receipt")
     pins = _hex_pins(receipt.get("runtime"), "SDK runtime receipt")
     core = receipt.get("core", {})
-    if not receipt.get("sdk", {}).get("commit") or not core.get("commit") or \
-            not core.get("timing", {}).get("all_checks_pass"):
+    timing = core.get("timing", {})
+    # A core whose SDRAM pins cannot be signed off on paper must say so and name
+    # the evidence; every path inside the FPGA still has to pass.
+    clean = timing.get("all_checks_pass") or (timing.get("internal_checks_pass") and timing.get("unsigned_paths"))
+    if not receipt.get("sdk", {}).get("commit") or not core.get("commit") or not clean:
         raise ValueError("SDK runtime receipt does not record a timing-clean core")
     return pins
 

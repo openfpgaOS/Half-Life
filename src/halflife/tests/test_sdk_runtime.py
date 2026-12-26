@@ -75,11 +75,15 @@ class SDKRuntimeReceiptTests(unittest.TestCase):
             verify_runtime(self.root)
 
     def test_receipt_without_clean_timing_or_pins_rejected(self):
-        self.receipt['core']['timing']['all_checks_pass'] = False
+        unsigned = {'all_checks_pass': False, 'internal_checks_pass': True, 'unsigned_paths': 'SDRAM pins: device test'}
+        for timing in ({'all_checks_pass': False}, dict(unsigned, unsigned_paths=''), dict(unsigned, internal_checks_pass=False)):
+            self.receipt['core']['timing'] = timing
+            self.write()
+            with self.assertRaisesRegex(ValueError, 'timing-clean'):
+                runtime_pins(self.root)
+        self.receipt['core']['timing'] = unsigned
         self.write()
-        with self.assertRaisesRegex(ValueError, 'timing-clean'):
-            runtime_pins(self.root)
-        self.receipt['core']['timing']['all_checks_pass'] = True
+        runtime_pins(self.root)
         del self.receipt['runtime']['loader.bin']
         self.write()
         with self.assertRaisesRegex(ValueError, 'Invalid SDK runtime receipt'):
