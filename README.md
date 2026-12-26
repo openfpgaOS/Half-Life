@@ -2,16 +2,18 @@
 
 A native port of Valve's **Half-Life** (1998) to the
 [Analogue Pocket](https://www.analogue.co/pocket), built on the
-[openfpgaOS SDK](https://github.com/openfpgaOS/openfpgaSDK) 1.0. The engine is
+[openfpgaOS SDK](https://github.com/openfpgaOS/openfpgaSDK) 1.1. The engine is
 [Xash3D FWGS](https://github.com/FWGS/xash3d-fwgs) with
 [hlsdk-portable](https://github.com/FWGS/hlsdk-portable) game code, running on
 the RISC-V soft CPU. The openfpgaOS os30 GPU draws the world, models and effects
 with its hardware geometry, depth and fragment units, and sound effects play on
 the 32-voice hardware mixer.
 
-This is a preview release (0.5.x). In the simulator's gameplay tests every
+This is a preview release (0.6.x). In the simulator's gameplay tests every
 campaign map loads, and combat, saves and level transitions work; performance
-on the Pocket is still being measured.
+on the Pocket is still being measured. The memory runs at 142.5 MHz, which has
+only been tested on one Pocket; if yours crashes or shows picture errors, go
+back to 0.5.2.
 
 Game data is **not** included. You need your own copy of Half-Life, for
 example the Steam version.
