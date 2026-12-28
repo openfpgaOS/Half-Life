@@ -4972,6 +4972,12 @@ HLP_GL_EndFrame(void)
 	 * frame starts clean (2D-only frames never call glClear). */
 
 	ofgl_bisect_tick();
+	{
+		/* "Texture filtering" in the video options, saved with the renderer's settings */
+		static cvar_t *nearest;
+		if (!nearest) nearest = Cvar_Get("gl_texture_nearest", "0", 0);
+		OFQ2_TextureFilter(nearest && nearest->value == 0);
+	}
 	if(hlp_draw_index>=0 && OFQ2_Supports(OFQ2_CAP_FLIP)){
 		/* Nothing was drawn (a draw takes the buffer): the engine has such
 		 * frames between two levels and while the menu opens. Keep the

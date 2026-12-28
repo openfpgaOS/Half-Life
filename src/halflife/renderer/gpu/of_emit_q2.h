@@ -291,6 +291,8 @@ extern unsigned hlp_model_stage_depth,hlp_model_drains;
 /* 1 if the GPU has dedicated fast texture memory (CRAM); 0 = SDRAM-only, where
  * GPU textures consume the app heap in place. */
 int OFQ2_HasFastTexMem(void);
+/* Dithered texture filter for the 3D view; waits for the GPU on a change. */
+void OFQ2_TextureFilter(int on);
 
 void OFQ2_BindFramebuffer(uint8_t *fb, int stride);
 void OFQ2_Kick(void);

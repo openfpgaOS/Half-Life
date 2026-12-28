@@ -744,6 +744,18 @@ OFQ2_HasFastTexMem(void)
 }
 
 void
+OFQ2_TextureFilter(int on)
+{
+	if (!ofq2_ready || (on != 0) == (_of_gpu_tex_filter != 0))
+	{
+		return;
+	}
+
+	of_gpu_finish();
+	_of_gpu_set_tex_filter(on, _of_tex_bound == 1);
+}
+
+void
 OFQ2_BindFramebuffer(uint8_t *fb, int stride)
 {
 	if (!ofq2_ready || !fb)
