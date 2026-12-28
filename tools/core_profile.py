@@ -59,7 +59,7 @@ def gpu_sources(project):
              fpga / "common/gpu_geometry_worker.v", fpga / "common/gpu_edge_walker.v",
              fpga / "common/os30/gpu_color_depth_cache.sv"]
     headers = fpga / "targets/pocket"
-    names = ["pocket_fragment.vh", "pocket_alpha.vh", "pocket_offset.vh"]
+    names = ["pocket_fragment.vh", "pocket_alpha.vh", "pocket_offset.vh", "pocket_row_flow.vh"]
     names.append("pocket_geometry_fetch.vh" if is_pinned(project) else "pocket_geometry_fetch.v")
     files += [headers / n for n in names if (headers / n).is_file()]
     return files

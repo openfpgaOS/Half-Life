@@ -128,6 +128,23 @@ TIMING_ONLY = {
     # SDRAM_142=1: SDRAM at 142.5 MHz.
     "INCLUDE_SDRAM_SHORT", "INCLUDE_SDRAM_SHORT2", "INCLUDE_SCAN_CALC_PIPE", "INCLUDE_RC_FIRST_LEN",
     "OS30_FIT_MARGIN_PS=300",
+    # SDRAM_158=1 (core 1.1.1): SDRAM at 158.3 MHz with fewer waiting clocks.
+    "INCLUDE_OS30_SDRAM_FAST", "INCLUDE_SDRAM_EXACT", "INCLUDE_SDRAM_RATIO", "INCLUDE_SDRAM_REF_WAIT",
+    "INCLUDE_SDRAM_SHORT3", "INCLUDE_SDRAM_SHORT4", "SDRAM_FRAME_CLK", "SDRAM_RATIO_5_3", "SDRAM_TRAS=8",
+    "SDRAM_TRFC=13", "OS30_SDRAM_FAST_CLKOUT", "OS30_SDRAM_FAST_MHZ=158", "OS30_SDRAM_FAST_PHASE_PS=4342",
+    "OS30_SDRAM_FAST_RD_HALF=2", "OS30_DQ_DDIO_H_FALSE_PATH", "OS30_MIXER_GXM_MULTICYCLE",
+    "OS30_PERIPH_RD_MULTICYCLE", "OS30_FIT_HOLD_PS=60",
+    # GPU_FLOW=1 (core 1.1.1): rows and triangles overlap, geometry is read
+    # ahead; the same pixels, checked in openfpgaCore with gpu-flow-os30.
+    "INCLUDE_BLEND_AHEAD", "INCLUDE_CB_WINDOW4", "INCLUDE_GEOM_SHORT", "INCLUDE_LIGHT_CLAMP",
+    "INCLUDE_PIPE_LEAN", "INCLUDE_RC_FILL_WRAP", "INCLUDE_RC_LARGE_CLEAR", "INCLUDE_RC_WB_BUFFER",
+    "INCLUDE_ROW_FLOW", "INCLUDE_SPAN_QUICK", "INCLUDE_TEX_B_FIRST", "INCLUDE_TEX_HUM",
+    "INCLUDE_TRI_AHEAD", "INCLUDE_TRI_LEAN", "INCLUDE_WQ_LINES", "INCLUDE_WRITE_FLOW",
+    "INCLUDE_WR_OVERLAP", "INCLUDE_ZWO_LOOKAHEAD", "INCLUDE_Z_HALF_SAMPLE", "INCLUDE_Z_SOURCE_FLOW",
+    "INCLUDE_Z_TURN",
+    # The dithered texture filter is off until a program sets its register
+    # bit. The game does; the model ignores the bit and draws without it.
+    "INCLUDE_TEX_DITHER", "TEX_DITHER_4X4", "TEX_DITHER_MAG", "INCLUDE_TEX_PALETTE",
     # Commands a program has to ask for, and Half-Life does not: depth clears
     # marked as GPU only, and the constant screen tint.
     "INCLUDE_RC_FAST_CLEAR", "INCLUDE_SCREEN_TINT",
