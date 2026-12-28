@@ -1,18 +1,18 @@
 {
   "kind": "openfpgaSDK runtime",
-  "description": "The Pocket runtime Half-Life ships: the unmodified openfpgaSDK 1.1.0 set in runtime/pocket. Since SDK 0.9.10 the standard os30 is the Half-Life GPU profile, so the port no longer builds or publishes its own FPGA image.",
+  "description": "The Pocket runtime Half-Life ships: the unmodified openfpgaSDK 1.1.1 set in runtime/pocket. Since SDK 0.9.10 the standard os30 is the Half-Life GPU profile, so the port no longer builds or publishes its own FPGA image.",
   "sdk": {
     "repository": "../openfpgaSDK",
-    "commit": "53606702f61813c6e2d5076d99bf02dafc7a5317",
-    "release_commit": "53606702f61813c6e2d5076d99bf02dafc7a5317",
-    "sdk_version": "1.1.0",
-    "api_version": "1.1.0",
-    "os_version": "1.1.0"
+    "commit": "bfbfbff7caaf02b3fd04a2ebbf0f4b68cfc41213",
+    "release_commit": "bfbfbff7caaf02b3fd04a2ebbf0f4b68cfc41213",
+    "sdk_version": "1.1.1",
+    "api_version": "1.1.1",
+    "os_version": "1.1.1"
   },
   "core": {
     "repository": "../openfpgaCore",
-    "commit": "f24d8d95dc5b92a315d13e4b21a98d06eb0cfbf2",
-    "core_version": "1.1.0",
+    "commit": "7575407697e2f8e7de0c60f14b4cd5c3a987a793",
+    "core_version": "1.1.1",
     "variant": "os30",
     "profile": [
       "VARIANT=os30",
@@ -20,33 +20,34 @@
       "OS30_OPTIMIZED=1",
       "AUDIO_BANK=1",
       "FASTPATH=1",
-      "SDRAM_142=1"
+      "SDRAM_158=1",
+      "GPU_FLOW=1"
     ],
-    "fitter_seed": 1,
+    "fitter_seed": 6,
     "cpu_gpu_clock_mhz": 95,
     "timing": {
-      "setup_slack_ns": 0.135,
+      "setup_slack_ns": 0.085,
       "setup_tns_ns": 0.0,
-      "hold_slack_ns": 0.094,
+      "hold_slack_ns": 0.045,
       "all_checks_pass": false,
       "internal_checks_pass": true,
-      "unsigned_paths": "SDRAM pins: not signed off on paper at 142.5 MHz; clock phase and read point from a 30 minute memory test on one Pocket (29 of 48 phases without errors)"
+      "unsigned_paths": "SDRAM pins: not signed off on paper at 158.3 MHz; clock phase and read point from a 61 minute memory test on one Pocket (33 of 48 phases without errors)"
     },
-    "firmware_mif_sha256": "f00897995f13b5460908aa73bad1ed77c2aef0c1dad5244aee816358d17287d3",
+    "firmware_mif_sha256": "9cf2f161e041713eaa3fcbe65f25a0238574566a39a5abdc4ace3636f5e9aa60",
     "evidence": [
-      "openfpgaCore 1.1.0 (os30 seed 1: setup +0.135 ns, hold +0.094 ns inside the FPGA)",
-      "openfpgaSDK 1.1.0 (runtime/MANIFEST)"
+      "openfpgaCore 1.1.1 (os30 seed 6: setup +0.085 ns, hold +0.045 ns inside the FPGA)",
+      "openfpgaSDK 1.1.1 (runtime/MANIFEST)"
     ],
-    "sdram_clock_mhz": 142.5
+    "sdram_clock_mhz": 158.333
   },
   "runtime": {
-    "os30.rbf_r": "ace53fa3e6c93e3265ae5ddfb5b82cea79cc4f79dd436407596c33a42dcc3b0e",
-    "os.bin": "1eb00b5ba253c25411d335ca85e8970635032f865d7f92ac1f2816c4eac914c6",
+    "os30.rbf_r": "afb3be0d82c2b27d99543e3ec52b4c96ecb8e9d1d4956c40b3a9a64e52397c6d",
+    "os.bin": "1f75fdffeb977e6a37077c50bfc80428f60c1ad389d3c98e609ff1fb820f4a14",
     "loader.bin": "fc1f8d37eb0fb322006b4428f0b59d2801c9b74978bd3f24103f5f9bbfca3c99"
   },
   "manifest_md5": {
-    "pocket/os30.rbf_r": "5df55785c16430ca262f6c1ea3fc4085",
-    "pocket/os.bin": "3acbfef16b12c614d446639589819654",
+    "pocket/os30.rbf_r": "1325de9b0a32bac662653d65b390e884",
+    "pocket/os.bin": "93c3c14121c9909373314fee5d8fc264",
     "pocket/loader.bin": "48c625e82daf68d14680893ac8cb27af"
   },
   "physical_pocket_verified": false

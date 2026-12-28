@@ -3,7 +3,7 @@
 A native RV32 port of [Xash3D FWGS](https://github.com/FWGS/xash3d-fwgs) and
 [hlsdk-portable](https://github.com/FWGS/hlsdk-portable) to openfpgaOS. The
 engine, client and server link into one static RV32IMAFC/ILP32F application
-that runs on the SDK's unmodified os30 runtime (`runtime/pocket`, SDK 1.1.0).
+that runs on the SDK's unmodified os30 runtime (`runtime/pocket`, SDK 1.1.1).
 Since SDK 0.9.10, the standard os30 image is the Half-Life GPU profile, so
 the port builds no FPGA of its own. `src/halflife/vendor/sdk-runtime.json`
 records the exact runtime and core it ships with.

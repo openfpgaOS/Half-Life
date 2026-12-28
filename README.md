@@ -11,9 +11,9 @@ the 32-voice hardware mixer.
 
 This is a preview release (0.6.x). In the simulator's gameplay tests every
 campaign map loads, and combat, saves and level transitions work; performance
-on the Pocket is still being measured. The memory runs at 142.5 MHz, which has
+on the Pocket is still being measured. The memory runs at 158.3 MHz, which has
 only been tested on one Pocket; if yours crashes or shows picture errors, go
-back to 0.5.2.
+back to 0.6.0 (142.5 MHz) or 0.5.2 (95 MHz).
 
 Game data is **not** included. You need your own copy of Half-Life, for
 example the Steam version.

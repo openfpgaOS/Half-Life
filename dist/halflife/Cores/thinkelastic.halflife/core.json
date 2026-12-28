@@ -5,8 +5,8 @@
       "author": "thinkelastic",
       "shortname": "halflife",
       "description": "Half-Life on openfpgaOS",
-      "version": "0.6.0",
-      "date_release": "2026-12-26",
+      "version": "0.6.1",
+      "date_release": "2026-12-28",
       "platform_ids": [
         "halflife"
       ],
