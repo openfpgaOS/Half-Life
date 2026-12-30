@@ -1,18 +1,18 @@
 {
   "kind": "openfpgaSDK runtime",
-  "description": "The Pocket runtime Half-Life ships: the unmodified openfpgaSDK 1.1.1 set in runtime/pocket. Since SDK 0.9.10 the standard os30 is the Half-Life GPU profile, so the port no longer builds or publishes its own FPGA image.",
+  "description": "The Pocket runtime Half-Life ships: the unmodified openfpgaSDK 1.1.2 set in runtime/pocket. Since SDK 0.9.10 the standard os30 is the Half-Life GPU profile, so the port no longer builds or publishes its own FPGA image.",
   "sdk": {
     "repository": "../openfpgaSDK",
-    "commit": "bfbfbff7caaf02b3fd04a2ebbf0f4b68cfc41213",
-    "release_commit": "bfbfbff7caaf02b3fd04a2ebbf0f4b68cfc41213",
-    "sdk_version": "1.1.1",
-    "api_version": "1.1.1",
-    "os_version": "1.1.1"
+    "commit": "85cdebf105e5aa3d4e0e1875601c65ae85098123",
+    "release_commit": "85cdebf105e5aa3d4e0e1875601c65ae85098123",
+    "sdk_version": "1.1.2",
+    "api_version": "1.1.2",
+    "os_version": "1.1.2"
   },
   "core": {
     "repository": "../openfpgaCore",
-    "commit": "7575407697e2f8e7de0c60f14b4cd5c3a987a793",
-    "core_version": "1.1.1",
+    "commit": "9bf69af3be78733c362ac9903795a07629153bc1",
+    "core_version": "1.1.2",
     "variant": "os30",
     "profile": [
       "VARIANT=os30",
@@ -33,21 +33,21 @@
       "internal_checks_pass": true,
       "unsigned_paths": "SDRAM pins: not signed off on paper at 158.3 MHz; clock phase and read point from a 61 minute memory test on one Pocket (33 of 48 phases without errors)"
     },
-    "firmware_mif_sha256": "9cf2f161e041713eaa3fcbe65f25a0238574566a39a5abdc4ace3636f5e9aa60",
+    "firmware_mif_sha256": "0b11636c7627939738503d2440f4fef3dadc065f69b48ed3dfc6d7a86de1c6fe",
     "evidence": [
-      "openfpgaCore 1.1.1 (os30 seed 6: setup +0.085 ns, hold +0.045 ns inside the FPGA)",
-      "openfpgaSDK 1.1.1 (runtime/MANIFEST)"
+      "openfpgaCore 1.1.2 (os30 seed 6, the layout of 1.1.1 with a new boot ROM: setup +0.085 ns, hold +0.045 ns inside the FPGA)",
+      "openfpgaSDK 1.1.2 (runtime/MANIFEST)"
     ],
     "sdram_clock_mhz": 158.333
   },
   "runtime": {
-    "os30.rbf_r": "afb3be0d82c2b27d99543e3ec52b4c96ecb8e9d1d4956c40b3a9a64e52397c6d",
-    "os.bin": "1f75fdffeb977e6a37077c50bfc80428f60c1ad389d3c98e609ff1fb820f4a14",
+    "os30.rbf_r": "6262f23e23c1b167261fe56f9652a720e94af48b1435a6f3a9e6f2275ef6f00a",
+    "os.bin": "0d2e01714597a0ce8e2ce85a0b98249277436ae37e11f1372e784389ecd12a52",
     "loader.bin": "fc1f8d37eb0fb322006b4428f0b59d2801c9b74978bd3f24103f5f9bbfca3c99"
   },
   "manifest_md5": {
-    "pocket/os30.rbf_r": "1325de9b0a32bac662653d65b390e884",
-    "pocket/os.bin": "93c3c14121c9909373314fee5d8fc264",
+    "pocket/os30.rbf_r": "90e79eb6ccb93e8146d8de7be4a6630a",
+    "pocket/os.bin": "30df81c2ac471c0d9e0f939f3d0b8995",
     "pocket/loader.bin": "48c625e82daf68d14680893ac8cb27af"
   },
   "physical_pocket_verified": false
