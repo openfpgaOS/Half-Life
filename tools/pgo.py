@@ -56,21 +56,23 @@ PARTITIONS = {"renderer": "renderer filesystem menu", "engine": "engine", "serve
               "client": "client port"}
 ALL_MODULES = "port engine filesystem renderer menu client server"
 COMMON = "-pocket-report 20 +host_framerate 0.1 +gl_pocket_profile 0 "
+# Four of them draw the world from far to near, as the game does by itself where
+# the GPU is the limit (never so on qsim).
 WORKLOADS = {
     # Tram ride after the measured intro map: scripted NPCs, moving brush models.
     "tram": dict(args="-pocket-active-frames 500 +map c0a0b"),
     # The sweep's movement/look/jump/quicksave input in the training course.
     "controls": dict(args="-pocket-active-frames 275 +map t0a0", controls="gameplay/controls.input", nv=True),
     # The sweep's fire/reload/crouch/weapon input, on the next map.
-    "combat": dict(args="-pocket-active-frames 300 +sv_cheats 1 +map c1a1 +wait 40 +impulse 101 +wait 10 "
+    "combat": dict(args="-pocket-active-frames 300 +gl_pocket_order 2 +sv_cheats 1 +map c1a1 +wait 40 +impulse 101 +wait 10 "
                         "+weapon_9mmhandgun", controls="gameplay/combat.input"),
     # Soldiers fighting the player outdoors (surface tension).
     "soldiers": dict(args="-pocket-active-frames 320", script="pgo/soldiers.cfg"),
     # Interiors and lifts.
-    "offices": dict(args="-pocket-active-frames 200 +map c1a2"),
+    "offices": dict(args="-pocket-active-frames 200 +gl_pocket_order 2 +map c1a2"),
     "xen": dict(args="-pocket-active-frames 260 +map c4a1"),
-    "xen2": dict(args="-pocket-active-frames 160 +map c4a2"),
-    "industrial": dict(args="-pocket-active-frames 200 +map c3a2"),
+    "xen2": dict(args="-pocket-active-frames 160 +gl_pocket_order 2 +map c4a2"),
+    "industrial": dict(args="-pocket-active-frames 200 +gl_pocket_order 2 +map c3a2"),
     "pipes": dict(args="-pocket-active-frames 160 +map c2a4"),
     # Level changes, saves and loads (the sweep's chapter script).
     "chapter": dict(args="-pocket-frames 700", script="gameplay/chapter.cfg", nv=True),

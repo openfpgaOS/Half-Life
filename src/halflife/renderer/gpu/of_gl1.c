@@ -181,6 +181,7 @@ static float ofgl_pc_xc, ofgl_pc_yc, ofgl_pc_xs, ofgl_pc_ys, ofgl_pc_near = 4.0f
 
 /* ---- GL raster state the 3D path actually consumes ---- */
 static int ofgl_depth_test = 1;
+static int hlp_paint;	/* far to near: depth is written without a test (HLP_GL_WorldPaint) */
 static int ofgl_depth_mask = 1;		/* glDepthMask: 0 = test only, no z write */
 static int ofgl_blend_on = 0;		/* glEnable(GL_BLEND) */
 static int ofgl_cull_on = 0;		/* glEnable(GL_CULL_FACE) */
@@ -1443,6 +1444,7 @@ static float ofgl_guard_x = 512.0f;
 #define OFGL_BAND_FAR (ofgl_fb_height > 240 ? 1400.0f : 1700.0f)
 static float ofgl_band_far; /* 0: the narrow band */
 static cvar_t *hlp_band_cv;
+static cvar_t *hlp_order_cv; /* gl_pocket_order 0: never, 1: by hlp_order_look, 2: always */
 #define OFGL_CLIP_MAX 10	/* 3 verts + one new vertex per plane, plus slack */
 
 static ofgl_plane_t ofgl_cplane[OFGL_NPLANE];
@@ -2367,8 +2369,8 @@ ofgl_setup_tri_state_long(const ofq2_texture_t *tex, int alpha)
 	}
 	else
 	{
-		st.z_mode = ofgl_depth_mask ? OFQ2_PARAM_Z_TEST_WRITE
-			: OFQ2_PARAM_Z_TEST_ZI;
+		st.z_mode = !ofgl_depth_mask ? OFQ2_PARAM_Z_TEST_ZI :
+			hlp_paint ? OFQ2_PARAM_Z_WRITE_ZI : OFQ2_PARAM_Z_TEST_WRITE;
 	}
 	st.z_base = ofgl_z_base;
 	st.z_major_step = ofgl_z_major;
@@ -5094,6 +5096,7 @@ HLP_GL_Init(void *size)
 	hlp_fade_cv = Cvar_Get("gl_pocket_fadetint", "1", 0); /* screen fade as the shader's post tint */
 	hlp_queue_cv = Cvar_Get("gl_pocket_queue", "2", 0); /* GPU software queue: 0 off, 1 on, 2 auto */
 	hlp_rigpartial_cv = Cvar_Get("gl_pocket_rigpartial", "0", 0); /* GPU skinning of world models by bones (slower in qsim) */
+	hlp_order_cv = Cvar_Get("gl_pocket_order", "1", 0); /* world from far to near without a depth test: 0 never, 1 while the CPU waits for the GPU, 2 always */
 	hlp_band_cv = Cvar_Get("gl_pocket_band", "1", 0); /* the GPU clips what reaches far beyond the viewport (0: the CPU does) */
 	hlp_rigfit_cv = Cvar_Get("gl_pocket_rigfit", "1.6", 0); /* how near to the eye the GPU may place a world model */
 	/* Picture-changing experiments, all off by default */
@@ -5180,9 +5183,33 @@ float HLP_GL_FarClip(float far)
     const float limit=hlp_farclip_cv?hlp_farclip_cv->value:0.0f;
     return limit>0.0f&&limit<far?limit:far;
 }
+/* Who waits for whom: by how many microseconds per picture the GPU is behind the
+ * CPU, below 0 when it is idle until the next picture's first draw (an average
+ * over about 4 pictures, begun anew at every step). Drawing the world from far to
+ * near (pocket_world_order.inc) spares the GPU up to 8 ms at 640x480 and costs
+ * the CPU about 1, so it pays as soon as the CPU waits, and until the GPU is idle
+ * for longer than it saved. */
+static int hlp_order_lag,hlp_order_on;
+static void hlp_order_look(uint32_t waited)
+{
+    const uint32_t idle=HLP_GPU_WatchFlip(0)*1000u;
+    int lag=idle?-(int)(idle<10000u?idle:10000u):(int)(waited<10000u?waited:10000u);
+    waited=HLP_GPU_RoomWaited();
+    lag+=waited<10000u?(int)waited:10000; /* with a full queue the CPU has waited earlier, while it drew */
+    if(lag>10000)lag=10000; /* a menu of the system or the start of a level says nothing */
+    hlp_order_lag+=(lag-hlp_order_lag)/4;
+    if(hlp_order_on?hlp_order_lag<-(ofgl_fb_width*ofgl_fb_height/38):hlp_order_lag>1000){
+        hlp_order_on=!hlp_order_on;hlp_order_lag=0;
+    }
+}
+int HLP_GL_WorldOrder(void)
+{
+    const int mode=hlp_order_cv?(int)hlp_order_cv->value:0;
+    return mode>=2||(mode==1&&hlp_order_on);
+}
 static void hlp_gl_acquire(void)
 {
-    uint32_t started=hlp_profile_enabled()?of_time_us():0;
+    uint32_t started=of_time_us();
     /* The kernel waits for the flip fence without pumping the SDK queue: the
      * CMD_FLIP (and everything before it) must be in the ring first. */
     {
@@ -5192,6 +5219,7 @@ static void hlp_gl_acquire(void)
     }
     uint32_t drained=hlp_pacing_enabled()?of_time_us():0;
     int next=hlp_take_buffer(&hlp_early,hlp_flip_index,hlp_flip_fence);
+    hlp_order_look(of_time_us()-started);
     if(hlp_profile_enabled()){
         uint32_t done=of_time_us();
         hlp_profile_present_wait+=done-started;
@@ -5280,6 +5308,7 @@ HLP_GL_EndFrame(void)
 		hlp_flip_index=hlp_draw_index;
 		hlp_flip_fence=OFQ2_FlipTo(hlp_draw_index);
 		if(!hlp_flip_fence)gEngfuncs.Host_Error("Pocket GPU: flip submission failed");
+		HLP_GPU_WatchFlip(hlp_flip_fence);
 		OFQ2_KickNow();ofgl_gpu_pending=1;hlp_flip_outstanding=1;
 		ofgl_framebuffer=NULL;ofgl_fb_clear.fb=NULL;hlp_async_flips++;
 		hlp_gl_reveal_first_frame();

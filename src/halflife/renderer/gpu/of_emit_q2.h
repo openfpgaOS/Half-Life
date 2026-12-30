@@ -322,6 +322,8 @@ uint32_t HLP_GPU_Capabilities(void);
 uint32_t HLP_GPU_WaitTime(int enabled);
 /* Cumulative SDK ring/DMA/fence wait (advances only while the readout is on). */
 uint32_t HLP_GPU_WaitSample(void);
+uint32_t HLP_GPU_RoomWaited(void);
+uint32_t HLP_GPU_WatchFlip(uint32_t token);
 /* Studio model stage nesting and full GPU drains issued inside it. */
 extern unsigned hlp_model_stage_depth,hlp_model_drains;
 /* 1 if the GPU has dedicated fast texture memory (CRAM); 0 = SDRAM-only, where

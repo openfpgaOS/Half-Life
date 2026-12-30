@@ -822,6 +822,7 @@ static void HLP_RenderChain( msurface_t *s, int cull_type )
         HLP_GL_QuickCompare( s );
     }
 }
+static void HLP_PaintWorld( void ); /* pocket_world_order.inc */
 static void DrawGLPolyChain( glpoly2_t *p, float soffset, float toffset, msurface_t *surf );
 static void HLP_BlendLightmapChain( msurface_t *surf )
 {

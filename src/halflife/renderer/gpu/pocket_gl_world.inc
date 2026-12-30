@@ -130,6 +130,12 @@ void HLP_GL_WorldBatch(int enabled)
     hlp_world_flush();
     hlp_world_batch=enabled;
 }
+/* The faces that follow are drawn from far to near (HLP_PaintWorld). */
+void HLP_GL_WorldPaint(int on)
+{
+    hlp_world_flush();
+    if(hlp_paint!=on){hlp_state_changed();hlp_paint=on;}
+}
 void HLP_GL_ResetWorld(void)
 {
     hlp_effect_reset();

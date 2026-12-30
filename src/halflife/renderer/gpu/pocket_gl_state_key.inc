@@ -43,7 +43,7 @@ static __attribute__((noinline)) void hlp_state_look(void)
      * long way (ofgl_setup_tri_state_long). */
     hlp_state_key=hlp_fog_on||hlp_scissor_on||hlp_shader_ready?0:
         1u|(unsigned)blend<<1|(unsigned)test<<2|(ofgl_depth_test?8u:0)|(ofgl_depth_mask?16u:0)|
-        (hlp_depth_func&7u)<<5|(test?(hlp_alpha_func&7u)<<8:0)|mode<<11|reference<<14;
+        ((hlp_paint?GL_ALWAYS:hlp_depth_func)&7u)<<5|(test?(hlp_alpha_func&7u)<<8:0)|mode<<11|reference<<14;
 }
 #ifdef HLP_CHECK_WORK
 static unsigned hlp_state_cpu_wrong;

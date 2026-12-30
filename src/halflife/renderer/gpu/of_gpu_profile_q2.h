@@ -8,12 +8,15 @@
 #include "of_timer.h"
 static int hlp_profile_active;
 static uint32_t hlp_profile_started[3],hlp_profile_wait_us;
+static uint32_t hlp_room_from,hlp_room_us;  /* the CPU waited for room in the command queue (HLP_GPU_RoomWaited) */
 static inline void hlp_profile_wait_begin(unsigned kind,int first)
 {
+    if(first&&!kind)hlp_room_from=of_time_us();
     if(first&&hlp_profile_active)hlp_profile_started[kind]=of_time_us();
 }
 static inline void hlp_profile_wait_end(unsigned kind,int waited)
 {
+    if(waited&&!kind)hlp_room_us+=of_time_us()-hlp_room_from;
     if(waited&&hlp_profile_active)hlp_profile_wait_us+=of_time_us()-hlp_profile_started[kind];
 }
 #define OF_GPU_WAIT_PROFILE_BEGIN(kind,first) hlp_profile_wait_begin(kind,first)

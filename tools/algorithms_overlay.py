@@ -188,7 +188,7 @@ void CL_SetSolidEntities( void )
             'qboolean GL_FrustumCullBox( const gl_frustum_t *out,',fast+'qboolean GL_FrustumCullBox( const gl_frustum_t *out,'))
         def clusters(text):
             text=replace_once(text,'#include "pocket_world_list.inc"',
-                '#include "pocket_world_list.inc"\n#include "pocket_world_clusters.inc"')
+                '#include "pocket_world_list.inc"\n#include "pocket_world_clusters.inc"\n#include "pocket_world_order.inc"')
             return replace_once(text,'else if(!HLP_WorldListBegin()) R_RecursiveWorldNode(',
                 'else if(!HLP_WorldListBegin()&&!HLP_WorldClusters()) R_RecursiveWorldNode(')
         edit('ref/gl/gl_rsurf.c',clusters)

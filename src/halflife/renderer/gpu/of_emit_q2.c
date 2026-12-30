@@ -319,10 +319,14 @@ void OFQ2_TexAllowFastTier(int enable)
  * callback (the kernel has one slot, pinned at 1 kHz). The tick only removes
  * latency: every wait that needs the queue empty drains it explicitly. */
 static int ofq2_queue_timer_on;
+int OFQ2_FlipReached(uint32_t token);
+static volatile uint32_t hlp_watch_flip, hlp_watch_ms;	/* the picture whose end is watched; milliseconds since then */
 static void
 ofq2_queue_tick(void)
 {
 	of_gpu_queue_tick();
+	if (hlp_watch_flip && OFQ2_FlipReached(hlp_watch_flip))
+		hlp_watch_ms++;
 }
 static void
 ofq2_queue_timer_start(void)
@@ -763,6 +767,22 @@ uint32_t HLP_GPU_WaitTime(int enabled)
 uint32_t HLP_GPU_WaitSample(void)
 {
 	return hlp_profile_wait_us;
+}
+/* For the choice of the world's drawing order (hlp_order_look). */
+uint32_t HLP_GPU_RoomWaited(void)
+{
+	const uint32_t us = hlp_room_us;
+	hlp_room_us = 0;
+	return us;
+}
+/* Count the milliseconds from the end of this picture on; 0: stop. Returns the count so far. */
+uint32_t HLP_GPU_WatchFlip(uint32_t token)
+{
+	const uint32_t ms = hlp_watch_ms;
+	hlp_watch_flip = 0;
+	hlp_watch_ms = 0;
+	hlp_watch_flip = token;
+	return ms;
 }
 unsigned hlp_model_stage_depth,hlp_model_drains;
 

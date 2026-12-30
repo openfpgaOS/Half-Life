@@ -1357,6 +1357,9 @@ static void DrawGLPolyChainImpl( glpoly2_t *p, float soffset, float toffset, msu
              "\t\t\tHLP_BlendLightmapChain( gl_lms.lightmap_surfaces[i] );"),
             ("\t\tfor( ; s != NULL; s = s->texturechain )\n\t\t\tR_RenderBrushPoly( s, CULL_VISIBLE );",
              "\t\tHLP_RenderChain( s, CULL_VISIBLE );"),
+            # The world from far to near where the GPU is the limit (pocket_world_order.inc).
+            ("\tR_DrawVBO( !r_fullbright->value && !!WORLDMODEL->lightdata, true );\n\n\tfor( int i = 0;",
+             "\tR_DrawVBO( !r_fullbright->value && !!WORLDMODEL->lightdata, true );\n    HLP_PaintWorld();\n\n\tfor( int i = 0;"),
             # Decals drawn after the lighting ("Late decals" there).
             ("\t\t// batch decals to draw later\n",
              "\t\tif( fa->pdecals && HLP_DecalsLate( fa ))\n\t\t{\n\t\t\thlp_late.faces[hlp_late.n++] = fa;\n\t\t\treturn;\n\t\t}\n"
