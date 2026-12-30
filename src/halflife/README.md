@@ -93,6 +93,7 @@ upstream behavior. This allows comparisons in the same build:
   - `gl_pocket_clear`, `r_pocket_occlude`, `r_pocket_debris`, `r_pocket_nearlight`
   - `gl_pocket_worldlist`, `gl_pocket_clusters` (with `+set`: they are created when the first map is drawn)
   - `gl_pocket_band` (`0`: polygons are cut at the edge of the picture, as in 0.5.2, instead of leaving a strip around it to the GPU)
+  - `gl_pocket_order` (`1`: the world is drawn from far to near without a depth test while the CPU waits for the GPU, as at 640x480; `0`: never, `2`: always)
 - **Simulation:**
   - `sv_pocket_maxticks` (default 3), `sv_pocket_bigtick`, `sv_pocket_movesplit`, `sv_pocket_plan`
   - `sv_pocket_spread`, `sv_pocket_aimskip`, `cl_pocket_nopredict`, `cl_pocket_idealpitch`

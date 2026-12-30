@@ -737,9 +737,11 @@ int main(void)
 #include <string.h>
 #define GL_GREATER 0x204
 #define GL_GEQUAL 0x206
+#define GL_ALWAYS 0x207
 #define GL_SRC_ALPHA 0x302
 #define GL_ONE_MINUS_SRC_ALPHA 0x303
 #define OFQ2_CAP_VERT_TRI_RGB 1
+static int hlp_paint;
 typedef struct {uint32_t addr;uint16_t width,height;} ofq2_texture_t;
 typedef struct {uint16_t *texels;uint8_t *alpha;int w,h;uint32_t version;uint8_t keyed;int dynamic,gtex_valid,partial_alpha;ofq2_texture_t gtex;} ofgl_tex_t;
 static int ofgl_blend_on,hlp_alpha_test=1,hlp_alpha_func=GL_GREATER,ofgl_depth_test,ofgl_depth_mask,hlp_depth_func,hlp_blend_src,hlp_blend_dst;
