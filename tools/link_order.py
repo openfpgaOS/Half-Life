@@ -19,8 +19,8 @@ MAP_LINE = re.compile(r"^ (\.text\S*)\s+0x([0-9a-f]+)\s+0x([0-9a-f]+)\s+(\S.*)$"
 
 
 def pattern(entry):
-    """hot_order entry 'file section' -> linker input-section description."""
-    name, section = entry.split()
+    """hot_order entry 'file section [offset]' -> linker input-section description."""
+    name, section = entry.split()[:2]
     if not re.fullmatch(r"[\w.:+-]+", name) or not re.fullmatch(r"[\w.$-]+", section):
         raise ValueError(f"unsupported entry: {entry}")
     # LTO partitioning decides whether a static function is promoted to a
@@ -74,7 +74,8 @@ def pin_data(text):
     section = (f"    /* tools/link_order.py pin_data: the data run ends {PIN_SLACK:#x} bytes\n"
                f"     * (less alignment) below the {PIN_WAY:#x}-aligned .bss, whatever the code size. */\n"
                f"    .rodata ALIGN(64) + (({target:#x} - ((ALIGN(64) + {sizes}) & {mask:#x})) & {mask & ~63:#x}) : {{\n"
-               f"        *(.rodata*)\n        *(.srodata*)\n        . = ALIGN(64);\n    }} > SDRAM\n\n")
+               f"        *(.rodata*)\n        PROVIDE(__small_data_start = .);  /* main() keeps the stack off its cache sets */\n"
+               f"        *(.srodata*)\n        . = ALIGN(64);\n    }} > SDRAM\n\n")
     text = text.replace(eh, section + eh)
     text = text.replace(bss, f"    .bss ALIGN({PIN_WAY:#x}) : {{\n")
     end_marker = "    __bss_end = .;\n"
@@ -106,11 +107,28 @@ def gcov_info(text):
 
 def script(args):
     text = args.sdk_script.read_text()
-    hot = "".join(f"        {pattern(e)}\n" for e in entries(args.order))
+    # An entry with an offset gets this place in .text. The offsets leave a few
+    # spare bytes behind each function, so a function that grows a little (an
+    # edit, or a call the linker could not shorten) does not move the others to
+    # other cache sets. MAX: an entry never moves back into the one before it.
+    hot = ""
+    for e in entries(args.order):
+        at = e.split()[2:]
+        place = f"MAX(., {int(at[0], 16):#x})" if at else "."
+        hot += f"        . = ALIGN({place}, 16); {pattern(e)}\n"
     anchor = "        *(.text.start)\n"
     if text.count(anchor) != 1:
         raise ValueError("SDK linker script changed; review tools/link_order.py")
     text = text.replace(anchor, anchor + hot)
+    if "MAX(" in hot:
+        # ld shortens calls before the places take effect, while the functions
+        # still lie closer together. It keeps the alignment of the output
+        # section in reserve: with 4 KB it never picks the jumps that reach
+        # only 2 KB, which could not reach their target any more later.
+        head = "    .text : {\n"
+        if text.count(head) != 1:
+            raise ValueError("SDK linker script changed; review tools/link_order.py")
+        text = text.replace(head, "    .text : ALIGN(0x1000) {\n")
     if args.gcov_info:
         text = gcov_info(text)
     text = pin_data(text)

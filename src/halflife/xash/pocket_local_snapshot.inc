@@ -161,7 +161,7 @@ static int hlp_local_read(const entity_state_t *from,entity_state_t *to,int numb
     const hlp_local_record *r=hlp_local_records+hlp_local_cursor++;
     if(r->number!=number)Host_Error("Local snapshot entity mismatch\n");
     if(r->remove){memset(to,0,sizeof(*to));if(r->remove==2)to->number=-1;return 0;}
-    if(r->baseline>0)from=&cls.packet_entities[(cls.next_client_entities-r->baseline)%cls.num_client_entities];
+    if(r->baseline>0)from=HLP_RingState(cls.next_client_entities-r->baseline);
     else if(r->baseline<0&&-r->baseline-1<cl.instanced_baseline_count)from=&cl.instanced_baseline[-r->baseline-1];
     *to=*from;to->number=number;if(r->type!=-1)to->entityType=r->type;
     for(unsigned i=0;i<r->fields;i++){

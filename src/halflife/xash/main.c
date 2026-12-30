@@ -64,6 +64,14 @@ int main(int argc, char **argv)
     for (int i = 1; i < argc; ++i) args[count++] = argv[i];
     puts("HLP_ENGINE_START: Xash3D + Half-Life static modules");
     fflush(stdout);
+    /* The top of the stack and the small variables are the busiest data of the
+     * game, and the data cache holds only two lines per set (two ways of
+     * 32 KB). Let the engine's part of the stack begin right below the small
+     * data there, so that the two never compete for the same sets. It costs
+     * at most 32 KB of the 512 KB stack. */
+    extern char __small_data_start[];   /* tools/link_order.py */
+    volatile char *gap = __builtin_alloca((((uintptr_t)__builtin_frame_address(0) - (uintptr_t)__small_data_start) & 0x7fff) + 16);
+    *gap = 0;
     int result = Host_Main(count, args, "valve", 0, NULL);
     /* A fatal error may have interrupted a save before its file was complete. */
     if (!result && hlp_storage_commit() < 0) { result = 1; HLP_FatalSaveError(errno); }

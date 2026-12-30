@@ -131,11 +131,18 @@ int HLP_WordSamples(sfx_t *sfx)
 {
     if(sfx->cache)return (int)sfx->cache->samples;
     if(cls.state!=ca_active||!HLP_PrefetchEnabled()||Q_strlen(sfx->name)>=MAX_QPATH)return -1;
+    /* Looking a file up lists its folder (40 to 70 k cycles), and the same few
+     * sounds are asked about whenever another one starts. */
+    static struct {char name[MAX_QPATH];int samples;}known[8];static unsigned next;
+    for(unsigned i=0;i<sizeof known/sizeof *known;i++)
+        if(!Q_strcmp(known[i].name,sfx->name))return known[i].samples;
     char name[MAX_QPATH+16],base[MAX_QPATH];
     Q_strncpy(base,sfx->name,sizeof base);COM_StripExtension(base);
     Q_snprintf(name,sizeof name,"sound/%s.wav",base);
     fs_offset_t bytes=FS_FileSize(name,false);
-    return bytes>44?(int)(bytes-44):-1;
+    unsigned slot=next++%(sizeof known/sizeof *known);
+    Q_strncpy(known[slot].name,sfx->name,sizeof known[slot].name);
+    return known[slot].samples=bytes>44?(int)(bytes-44):-1;
 }
 /* The first shot, reload and hit of a weapon need sounds the map has not used
  * yet. Read them while the weapon is only being held, one at a time and only

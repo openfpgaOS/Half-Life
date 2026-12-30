@@ -66,6 +66,19 @@ static int page_used(const struct zone_region *region, size_t page)
     return (region->bits[page / 8] >> (page % 8)) & 1;
 }
 
+/* First page from i on that is used (or free), region->pages if there is none.
+ * Eight pages at a time where they are all of the other kind. */
+static size_t next_page(const struct zone_region *region, size_t i, int used)
+{
+    const unsigned char other = used ? 0 : 0xff;
+    while (i < region->pages) {
+        if (!(i & 7) && region->bits[i / 8] == other) { i += 8; continue; }
+        if (page_used(region, i) == used) return i;
+        ++i;
+    }
+    return region->pages;
+}
+
 static int reserve_region(struct zone_region *region, size_t pages)
 {
     /* The prefix separates independent OS regions. dlmalloc may merge
@@ -122,10 +135,9 @@ static void *arena_map(size_t size, int segment)
         /* Pins start in the main region, everything else ends there. */
         struct zone_region *region = &regions[pin ? n : (n + 1) % ZONE_REGIONS];
         if (region->pages - region->used < pages) continue;
-        for (size_t i = 0; i < region->pages;) {
-            if (page_used(region, i)) { ++i; continue; }
+        for (size_t i = 0; (i = next_page(region, i, 0)) < region->pages;) {
             size_t start = i;
-            while (i < region->pages && !page_used(region, i)) ++i;
+            i = next_page(region, i, 1);
             size_t count = i - start;
             if (count < pages) continue;
             if (pin) { chosen = region; best = start; break; }

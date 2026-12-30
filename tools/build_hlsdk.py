@@ -16,6 +16,7 @@ import re
 import shlex
 import subprocess
 import sdk_modules
+import unused_work_overlay
 from entity_index import instrument as instrument_entity_stores
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -44,8 +45,13 @@ def prefix_flags(output, pgo):
 
 
 def module_pgo_flags(pgo, module):
-    if not pgo or module not in pgo["modules"]:
+    """Flags of a profile-guided build. In a training build the modules that are
+    not instrumented are compiled for size: their speed does not matter there,
+    the memory they leave to the instrumented one does (tools/pgo.py)."""
+    if not pgo:
         return []
+    if module not in pgo["modules"]:
+        return list(SIZE_FLAGS) if any(f.startswith("-fprofile-generate") for f in pgo["flags"]) else []
     return list(pgo["flags"]) + pgo["extra"].get(module, [])
 
 
@@ -287,7 +293,7 @@ static void HLP_AngleQuaternion( float *angles, vec4_t quaternion )
     child2='\t\t\tConcatTransforms( (*m_plighttransform)[pbones[i].parent], bonematrix, (*m_plighttransform)[i] );'
     if original.count(child)!=1 or original.count(child2)!=2:raise ValueError("Review light transform products")
     same='if( !memcmp( (*m_pbonetransform)[pbones[i].parent], (*m_plighttransform)[pbones[i].parent], sizeof( float[3][4] ))) MatrixCopy( (*m_pbonetransform)[i], (*m_plighttransform)[i] ); else '
-    original=original.replace(child,'\t\t\t\t'+same+child.strip()).replace(child2,'\t\t\t'+same+child2.strip())
+    original=original.replace(child,'\t\t\t\t'+same+child.strip()).replace(child2,'\t\t\t'+same.replace('if( ','if( hlp_same || ',1)+child2.strip())
     changed=original.replace('engine_studio_api_t IEngineStudio;',
         'engine_studio_api_t IEngineStudio;\n#include "pocket_visual_pose.inc"\n#include "pocket_rigid_pose.inc"\n#include "pocket_rotation_memo.inc"')
     begin=changed.index('void CStudioModelRenderer::StudioCalcRotations(')
@@ -342,6 +348,13 @@ static void HLP_AngleQuaternion( float *angles, vec4_t quaternion )
 \tpanim = StudioGetAnim( m_pRenderModel, pseqdesc );''',1)
     marker='\tpbones = (mstudiobone_t *)( (byte *)m_pStudioHeader + m_pStudioHeader->boneindex );'
     if body.count(marker)!=1:raise ValueError("Review visual pose save point")
+    # Without an effect that moves only the bone transform (StudioFxTransform)
+    # both transforms of every bone are equal: no need to compare the parents.
+    bone_loop='\n\n\tfor( i = 0; i < m_pStudioHeader->numbones; i++ )\n\t{\n\t\tQuaternionMatrix( q[i], bonematrix );\n'
+    if body.count(bone_loop)!=1:raise ValueError("Review equal bone transforms")
+    body=body.replace(bone_loop,'''
+\tconst int hlp_fx = m_pCurrentEntity->curstate.renderfx;
+\tconst bool hlp_same = IEngineStudio.IsHardware() && hlp_fx != kRenderFxDistort && hlp_fx != kRenderFxHologram && hlp_fx != kRenderFxExplode;'''+bone_loop[1:])
     body=body.replace(marker,'''    if(cached_pose){
         memcpy(cached_pose->pos,pos,m_pStudioHeader->numbones*sizeof(pos[0]));
         memcpy(cached_pose->q,q,m_pStudioHeader->numbones*sizeof(q[0]));
@@ -418,8 +431,32 @@ hlp_pose_ready:
         '\t\t\t\t\tgEngfuncs.pEventAPI->EV_PlayerTrace( pTemp->entity.prevstate.origin, pTemp->entity.origin, PM_STUDIO_BOX | PM_WORLD_ONLY, -1, &pmtrace );\n')
     if tail.count(world_trace)!=1:raise ValueError("Review temporary entity world collision")
     tail=tail.replace(world_trace,'\t\t\t\t\tHLP_TempEntTrace( 2, pTemp->entity.prevstate.origin, pTemp->entity.origin, PM_STUDIO_BOX | PM_WORLD_ONLY, &pmtrace );\n')
+    # Those at rest go to the scene in runs (renderer/pocket_tent_rest.inc). The
+    # floor stops an entity for good at one place in the update; the next time
+    # nothing about it changes any more.
+    for before,after in (
+        ('\twhile( pTemp )\n\t{\n\t\tint active;\n',
+         '\tint resting;\t// (the goto above passes over this)\n\tresting = !g_iUser1 && HLP_TentRestBegin();\n\n'
+         '\twhile( pTemp )\n\t{\n\t\tint active;\n\n'
+         '\t\tif( ( pTemp->flags & HLP_TENT_REST ) && resting )\n\t\t{\n'
+         '\t\t\tTEMPENTITY *const first = pTemp;\n'
+         '\t\t\tpTemp = HLP_TentRestRun( pTemp, now, &pprev );\n'
+         '\t\t\tif( pTemp != first )\n\t\t\t\tcontinue;\n\t\t}\n'),
+        ('pTemp->flags &= ~( FTENT_ROTATE | FTENT_GRAVITY | FTENT_SLOWGRAVITY | FTENT_COLLIDEWORLD | FTENT_SMOKETRAIL);\n',
+         'pTemp->flags &= ~( FTENT_ROTATE | FTENT_GRAVITY | FTENT_SLOWGRAVITY | FTENT_COLLIDEWORLD | FTENT_SMOKETRAIL);\n'
+         '\t\t\t\t\t\t\t\tpTemp->flags |= HLP_TENT_STOPPED;\n'),
+        ("\t\t\t\t\t\tpTemp->flags &= ~FTENT_FADEOUT;\t// Don't fade out, just die\n\t\t\t\t\t}\n\t\t\t\t}\n",
+         "\t\t\t\t\t\tpTemp->flags &= ~FTENT_FADEOUT;\t// Don't fade out, just die\n\t\t\t\t\t}\n\t\t\t\t}\n"
+         "\t\t\t\telse if( ( pTemp->flags & HLP_TENT_STOPPED ) && life >= 0 &&\n"
+         "\t\t\t\t\t!( pTemp->flags & ~( FTENT_FADEOUT | FTENT_PERSIST | FTENT_HITSOUND | HLP_TENT_STOPPED ) ) )\n"
+         "\t\t\t\t\tHLP_TentRestMake( pTemp );\n")):
+        if tail.count(before)!=1:raise ValueError("Review temporary entities at rest: "+before)
+        tail=tail.replace(before,after)
     body=head.replace(marker,'\tconst float step = (float)frametime, now = (float)client_time;\n'+marker)+'\tpprev = NULL;\n'+tail
-    changed=original[:begin]+'extern "C" void HLP_TempEntTrace( int hull, float *start, float *end, int traceFlags, pmtrace_t *tr );\n\n'+body+original[end:]
+    changed=(original[:begin]+'extern "C" void HLP_TempEntTrace( int hull, float *start, float *end, int traceFlags, pmtrace_t *tr );\n'
+        '#define HLP_TENT_STOPPED ( 1 << 29 )\n#define HLP_TENT_REST ( 1 << 30 )\nextern "C" int HLP_TentRestBegin( void );\n'
+        'extern "C" TEMPENTITY *HLP_TentRestRun( TEMPENTITY *t, float now, TEMPENTITY **prev );\nextern "C" void HLP_TentRestMake( TEMPENTITY *t );\n\n'
+        +body+original[end:])
     path=output/'overlay'/name;write_changed(path,changed);overlays[source/name]=path
     patches+=difflib.unified_diff(original.splitlines(True),changed.splitlines(True),'a/'+name,'b/'+name)
     # Auto-aim looks at every slot twice per shot and once per frame with a gun;
@@ -498,6 +535,8 @@ hlp_pose_ready:
         "\t\t\t\tif( m_Activity != m_IdealActivity )\n\t\t\t\t\tSetActivity( m_IdealActivity );\n\t\t\t\treturn;\n\t\t\t}\n")
     path=output/'overlay'/name;write_changed(path,changed);overlays[source/name]=path
     patches+=difflib.unified_diff(original.splitlines(True),changed.splitlines(True),'a/'+name,'b/'+name)
+    # Work whose result nobody uses in a single-player game.
+    unused_work_overlay.game(source, output, overlays, patches, write_changed)
     # Direct entvars stores and generic restore/keyvalue writes must all
     # invalidate the engine index, including writes between two searches.
     for unit in sorted((source/"dlls").glob("*")):
@@ -616,6 +655,8 @@ def build(source, output, cross, jobs, pgo=None):
         match = re.match(r"([A-Z_0-9]+)=ON\b", line)
         if match:
             flags.append("-D" + match[1])
+    if os.environ.get("HLP_CHECK_WORK"):
+        flags.append("-DHLP_CHECK_WORK=1")
     includes = ["common", "engine", "pm_shared", "game_shared", "public", "utils/vgui/include",
                 "dlls", "dlls/wpn_shared", "cl_dll", "cl_dll/hl"]
     flags += ["-I" + str(source / path) for path in includes]

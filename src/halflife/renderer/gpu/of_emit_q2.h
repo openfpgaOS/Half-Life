@@ -412,6 +412,7 @@ void OFQ2_TexBindDomain(const ofq2_texture_t *t);
 void OFQ2_TexAllowFastTier(int enable);
 uint32_t OFQ2_FastEpoch(void);
 uint32_t OFQ2_FastUsed(void);
+uint32_t OFQ2_FastFree(void);
 uint32_t OFQ2_FastAlloc(uint32_t nbytes);
 void OFQ2_FastWrite(uint32_t off, const void *src, uint32_t nbytes);
 void OFQ2_TexSetFast(ofq2_texture_t *t, uint32_t off, uint16_t w, uint16_t h);
@@ -434,6 +435,14 @@ void OFQ2_TexDomainSDRAM(void);
  * Per vertex: x Q12.4 subpixel, y integer scanline, s/t/zi signed
  * Q16.16 RAW, light Q6 colormap row (0..63). */
 int OFQ2_SetTriState(const ofq2_tri_state_t *st);
+/* The same as the payload of command 0x4A: 0 colour buffer, 3 texture address,
+ * 4 its width, 5 the masks (height - 1) << 16 | width - 1, 6 control, 8 and 10
+ * the last texel of a clamped texture in s and t (16.16; 0: it repeats), 16
+ * constant alpha. GetTriWords returns the state in force, or 0 without one. */
+#define HLP_TRI_WORDS 17
+void HLP_GPU_SetTriWords(const uint32_t words[HLP_TRI_WORDS]);
+int HLP_GPU_SetTriTexture(uint32_t addr, uint32_t width, uint32_t masks);
+int HLP_GPU_GetTriWords(uint32_t words[HLP_TRI_WORDS]);
 int OFQ2_DrawVertTri(const int16_t x[3], const int16_t y[3],
 		const int32_t s[3], const int32_t t[3],
 		const int32_t zi[3], const uint8_t light[3]);
@@ -463,10 +472,21 @@ int OFQ2_DrawXformTriRGB(const int32_t vx[3], const int32_t vy[3],
  * test). Needs a 0x4A surface state armed; gate on OFQ2_CAP_VERT_TRI_RGB. */
 /* Final 17-word 0x4E payload; all words are required. */
 int OFQ2_DrawVertTriRGBPacked(const uint32_t words[17]);
+/* The same command written in place. BeginTriangles asks once for a batch what
+ * the function above asks each time (the capability, a surface state in force;
+ * 0: not to be drawn). Claim then returns the address of the 17 words of a
+ * triangle, and Commit ends the command. No other command may come between the
+ * two; a place that is not committed is not used. */
+int HLP_GPU_BeginTriangles(void);
+uint32_t *HLP_GPU_TriangleClaim(void);
+void HLP_GPU_TriangleCommit(void);
 int OFQ2_DrawVertTriRGB(const int16_t x[3], const int16_t y[3],
 		const int32_t s[3], const int32_t t[3], const int32_t zi[3],
 		const uint16_t rgb[3], const int32_t depth[3]);
-void OFQ2_ClearRect(uint8_t *dst, int stride, int w, int h, uint8_t color);
+/* color: 8 bits, plus OFQ2_CLEAR_GPU_ONLY (= OF_GPU_CLEAR_GPU_ONLY) for a whole
+ * depth buffer. */
+#define OFQ2_CLEAR_GPU_ONLY 0x100u
+void OFQ2_ClearRect(uint8_t *dst, int stride, int w, int h, uint32_t color);
 int HLP_GPU_Clear565(uint8_t *dst,int stride,int width,int height,uint16_t color);
 
 /* Upload a 64x256 colormap (16 KB) into GPU palookup slot 0-15 so span

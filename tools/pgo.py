@@ -15,8 +15,9 @@
 Instrumentation more than doubles the code: one build of everything would
 leave the level pool ~7.6 MiB short, and memory fallbacks (lost GPU rigs and
 LODs, evicted textures) would train the wrong paths. The modules are
-instrumented in partitions instead (PARTITIONS) and every partition plays the
-same workloads, so each unit's .gcda has the same run count. Each training run
+instrumented in partitions instead (PARTITIONS), the other modules compiled for
+size meanwhile, and every partition plays the same workloads, so each unit's
+.gcda has the same run count. Each training run
 must report the same memory state (HLP_MEM) as the normal ELF would; `train`
 stops on any allocation failure.
 
@@ -51,8 +52,8 @@ TRAIN = PGO / "train"
 GAME_DATA = ROOT / "build/game-data"
 TESTS = ROOT / "src/halflife/tests"
 # Modules instrumented together; each adds at most ~2.5 MiB to the image.
-PARTITIONS = {"renderer": "renderer filesystem", "engine": "engine", "server": "server",
-              "client": "client menu port"}
+PARTITIONS = {"renderer": "renderer filesystem menu", "engine": "engine", "server": "server",
+              "client": "client port"}
 ALL_MODULES = "port engine filesystem renderer menu client server"
 COMMON = "-pocket-report 20 +host_framerate 0.1 +gl_pocket_profile 0 "
 WORKLOADS = {

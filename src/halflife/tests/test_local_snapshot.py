@@ -44,6 +44,8 @@ static struct {int max_edicts;}gameinfo={16384};
 static struct {int maxEntities,numStatics;struct {entity_state_t baseline;}static_entities[64];}clgame={16384};
 static struct {int instanced_baseline_count;entity_state_t instanced_baseline[64];}cl;
 static struct {int state,demorecording,demoplayback;struct {struct {int type;}remote_address;}netchan;int next_client_entities,num_client_entities;entity_state_t packet_entities[64];}cls;
+/* pocket_client_states.h maps ring positions; here each has its own place. */
+static entity_state_t *HLP_RingState(int position){return &cls.packet_entities[position%cls.num_client_entities];}
 static int allocation_fail,allocation_count,live_allocations;
 void *hlp_zone_algorithm_malloc(size_t size){if(++allocation_count==allocation_fail)return NULL;void *p=malloc(size);if(p)live_allocations++;return p;}
 void hlp_zone_free(void *p){if(p){live_allocations--;free(p);}}

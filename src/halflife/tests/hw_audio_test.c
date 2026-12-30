@@ -93,6 +93,7 @@ static void SND_MoveMouth8(int *m, int position, const wavdata_t *w, int n, int 
 { (void)m; (void)position; (void)w; (void)loop; mouth_samples += n; }
 #define SND_MoveMouth16 SND_MoveMouth8
 void S_FreeChannel(channel_t *ch);
+int hlp_sound_news; /* s_main.c */
 #include "../xash/hw_audio.h"
 
 static void *allocate(size_t size)
@@ -241,6 +242,7 @@ int main(void)
     services.mixer_handle_active=active;services.mixer_get_position_h=position;
     services.mixer_set_loop_h=set_loop;services.mixer_set_position_h=set_position;
     services.mixer_set_voice_raw_h=set_voice;
+    services.mixer_alloc_immutable_for_group_h=play;
     services.mixer_init=mixer_init;services.cache_flush_range=flush_range;
     capabilities.magic=OF_CAPS_MAGIC;capabilities.version=4;
     capabilities.hw_features=OF_HW_MIXER_HW;capabilities.mixer_voices=32;capabilities.mixer_rate=48000;
@@ -334,6 +336,39 @@ int main(void)
     S_FreeChannel(&channels[0]);issue(12,&sfx);HLP_HWAudioUpdate();
     issue(0,&sfx);HLP_HWAudioUpdate();assert(hlp_hw_live==8&&hlp_hw_slots==8&&hlp_hw_channels[0].choice==2);
     HLP_HWAudioReset();dispose(sfx.cache);HLP_HWAudioReclaim();
+
+    /* A kernel without cached samples plays 16 voices at most. */
+    reset();sfx.cache=wave(2000,2,22050,1);
+    assert(hlp_hw_voice_limit()==31);
+    services.mixer_alloc_immutable_for_group_h=NULL;
+    assert(hlp_hw_voice_limit()==16);
+    for(int i=0;i<20;i++)issue(i,&sfx);
+    HLP_HWAudioUpdate();assert(hlp_hw_live==16&&hlp_hw_software==4);
+    s_pocket_voices.value=12;assert(hlp_hw_voice_limit()==12);
+    services.mixer_alloc_immutable_for_group_h=play;
+    s_pocket_voices.value=99;assert(hlp_hw_voice_limit()==8);
+    HLP_HWAudioReset();dispose(sfx.cache);HLP_HWAudioReclaim();
+
+    /* With an update every 15 ms several voices may have ended since the last
+     * one. A sound in front of them must not find their places taken, and one
+     * that still plays keeps its own. */
+    reset();sfx.cache=wave(2000,2,22050,1);
+    sfx_t brief={wave(100,2,22050,1)};
+    s_pocket_voices.value=8;
+    for(int i=0;i<8;i++)issue(20+i,i==3||i==6?&brief:&sfx);
+    HLP_HWAudioUpdate();assert(hlp_hw_live==8&&hlp_hw_slots==8&&!hlp_hw_software);
+    advance(1000);assert(!lookup(hlp_hw_channels[23].handle)->active&&!lookup(hlp_hw_channels[26].handle)->active);
+    unsigned ended=hlp_hw_ended;
+    hlp_sound_news=0;issue(2,&sfx);assert(hlp_sound_news==1);
+    HLP_HWAudioUpdate();
+    assert(HLP_HWAudioOwns(&channels[2])&&!channels[23].sfx&&!channels[26].sfx);
+    assert(hlp_hw_ended==ended+2&&hlp_hw_slots==7&&hlp_hw_live==7&&!hlp_hw_software);
+    for(int i=0;i<8;i++)if(i!=3&&i!=6)assert(HLP_HWAudioOwns(&channels[20+i]));
+    /* Only as many are taken in as are needed, all others in their turn. */
+    issue(23,&brief);HLP_HWAudioUpdate();assert(hlp_hw_slots==8);
+    issue(1,&sfx);HLP_HWAudioUpdate();assert(hlp_hw_channels[1].choice==2&&hlp_hw_live==8); /* none has ended */
+    HLP_HWAudioReset();dispose(sfx.cache);dispose(brief.cache);HLP_HWAudioReclaim();
+    hlp_sound_news=0;HLP_HWAudioSetSound(&channels[2],NULL);assert(!hlp_sound_news);
 
     reset();sfx.cache=wave(100,2,22050,2);issue(0,&sfx);HLP_HWAudioUpdate();
     assert(!hlp_hw_live&&hlp_hw_channels[0].choice==2);dispose(sfx.cache);

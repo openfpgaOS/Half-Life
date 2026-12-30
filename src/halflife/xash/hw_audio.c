@@ -11,8 +11,8 @@
 
 static CVAR_DEFINE_AUTO(s_pocket_hardware, "1", FCVAR_ARCHIVE,
     "FPGA sound effects (1: dry hardware, 0: original software room effects)");
-static CVAR_DEFINE_AUTO(s_pocket_voices, "16", FCVAR_ARCHIVE,
-    "Hardware effect limit, 1-31 (16 voices read about 1.5 MB/s of samples)");
+static CVAR_DEFINE_AUTO(s_pocket_voices, "31", FCVAR_ARCHIVE,
+    "Hardware effect limit, 1-31 (at most 16 on kernels without cached samples)");
 static CVAR_DEFINE_AUTO(s_pocket_speech, "1", FCVAR_ARCHIVE,
     "Offload compatible mono sentences without CPU word-boundary handoffs");
 

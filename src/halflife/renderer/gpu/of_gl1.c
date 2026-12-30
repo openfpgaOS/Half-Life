@@ -97,6 +97,24 @@ static inline void hlp_state_flush(int changed)
 	if(hlp_world_count)hlp_world_flush_pending();
 	if(hlp_quad_n&&changed)hlp_quad_flush();
 }
+/* Whoever changes something of the GL state that a batch is set up from raises
+ * the flag: pocket_gl_same_state.inc then looks at the state again. What seldom
+ * changes (viewport, the core's capabilities, the depth buffer) also makes it
+ * forget the states it has prepared. */
+static int hlp_state_new=1;
+static inline void hlp_state_changed(void){hlp_state_new=1;}
+static void hlp_state_forget(void);
+/* A check build can turn the short ways off one by one (gl_pocket_short), so the
+ * words one program sends to the GPU can be compared with and without them.
+ * 1: prepared states, 2: sprites, 4: light levels, 8: faces, 16: draw them, 32:
+ * lines about the work, 64: keyed copies, 128: several textures in a batch,
+ * 256: triangles close to the eye, 512: late decals. */
+#ifdef HLP_CHECK_WORK
+static cvar_t *hlp_short_cv;
+static inline int hlp_short(int which){return !hlp_short_cv||((int)hlp_short_cv->value&which);}
+#else
+#define hlp_short(which) 1
+#endif
 
 /* ---- 3D (Stage 4) state: GL matrix stack + OFQ2 GPU. Declared up here so the
  * 2D blit can drain the GPU before compositing the HUD. ---- */
@@ -424,6 +442,8 @@ typedef struct
 	 * page number + 1; the changed rectangles are kept there. */
 	uint8_t lm_slot;
 	uint8_t alpha_dirty;	/* the copy's alpha plane is out of date (opaque pages never are) */
+	uint8_t quick;	/* a record of pocket_gl_quick.inc names it */
+	uint8_t keyed;	/* place of its keyed copy (pocket_gl_keyed.inc), 0: none */
 	uint32_t lm_gen;	/* version at the last whole upload: per-face blocks built before it are stale */
 } ofgl_tex_t;
 static uint32_t hlp_texture_version;
@@ -458,6 +478,8 @@ static inline int hlp_upload_cmd(void){return hlp_upload_cmd_on;}
  * single-pass lit faces; CPU-clipped triangles of a lit face follow, with the
  * face's constants. {t_add,s_add} = constants + the rebase of the sent s/t. */
 static int hlp_lm_draw,hlp_lm_tri,hlp_lm_cs,hlp_lm_ct;
+/* The records of pocket_gl_quick.inc made under another number do not hold. */
+static uint32_t hlp_quick_serial=1;
 /* A world batch that starts with a lit face asks ofgl_begin3d to arm the lit
  * state (unit shift, atlas base). begin3d applies it only after the draws it
  * may issue itself (deferred 2D quads, the deferred colour clear), which must
@@ -493,6 +515,7 @@ static uint8_t *hlp_alpha_alloc(size_t bytes)
 static void *hlp_alpha_owner(void *p){return p?(void *)((uintptr_t *)p)[-2]:NULL;}
 static uint32_t hlp_alpha_address(const uint8_t *p){return p?(uint32_t)((const uintptr_t *)p)[-1]:0;}
 static void hlp_lit_reset(void);
+static void hlp_decal_drop(unsigned texnum); /* pocket_gl_decal.inc */
 static uint16_t *hlp_texture_pixels(size_t bytes,void **allocation)
 {
     *allocation=malloc(bytes+127);
@@ -1297,6 +1320,7 @@ static void
 ofgl_Viewport(GLint x, GLint y, GLsizei w, GLsizei h)
 {
 	hlp_world_flush();
+	const int old_x = ofgl_vp_x, old_y = ofgl_vp_y, old_w = ofgl_vp_w, old_h = ofgl_vp_h;
 	ofgl_vp_x = x; ofgl_vp_w = w; ofgl_vp_h = h;
 	/* GL measures the viewport from the BOTTOM of the window; our framebuffer
 	 * addresses rows from the top, and both the projection centre and the GPU
@@ -1309,6 +1333,7 @@ ofgl_Viewport(GLint x, GLint y, GLsizei w, GLsizei h)
 	{
 		ofgl_vp_y = 0;
 	}
+	if (old_x != ofgl_vp_x || old_y != ofgl_vp_y || old_w != w || old_h != h) hlp_state_forget();
 	ofgl_obj_dirty = 1;
 }
 
@@ -1380,11 +1405,24 @@ typedef struct { float a, b, c, e; } ofgl_plane_t;
 
 #define OFGL_NPLANE 5
 #define OFGL_GUARD_X 512.0f
-/* The OS30 edge divider stores |dy| in 13 bits, including four fractional
- * bits for subpixel Y. A 512-pixel vertical guard allowed edges taller than
+/* The edge divider of OS30 cores without the wide vertex command stores |dy|
+ * in 13 bits, including four fractional bits for subpixel Y. A 512-pixel vertical guard allowed edges taller than
  * 511 15/16 pixels: their divisor wrapped and the edges crossed the screen.
  * At 240 lines, this guard bounds every edge to 496 pixels (7936 subpixels). */
 #define OFGL_GUARD_Y 128.0f
+/* How far beyond the viewport a face or a model may reach that the GPU places
+ * (ofgl_box_bounds). Cores with the wide vertex command keep all 16 bits of the
+ * divisor above, take positions up to 2,047 pixels and lose no time on lines
+ * outside the clip rectangle. What remains is the precision of the reciprocal
+ * of a triangle's area: the depth of a face stays within one step of the
+ * depth buffer up to 262,144 square pixels per unit of its nearest distance.
+ * A band of 515 + 22.8 z pixels, at most 1,700, keeps that from z = 16 on.
+ * gl_pocket_band 0: the clipping planes' own band, as on older cores. */
+#define OFGL_BAND_NEAR 515.0f
+#define OFGL_BAND_SLOPE 22.8f
+#define OFGL_BAND_FAR 1700.0f
+static float ofgl_band_far; /* 0: the narrow band */
+static cvar_t *hlp_band_cv;
 #define OFGL_CLIP_MAX 10	/* 3 verts + one new vertex per plane, plus slack */
 
 static ofgl_plane_t ofgl_cplane[OFGL_NPLANE];
@@ -1424,6 +1462,10 @@ ofgl_build_clip_planes(void)
 	float gx1 = ofgl_vp_x + ofgl_vp_w + OFGL_GUARD_X;
 	float gy0 = ofgl_vp_y - OFGL_GUARD_Y;
 	float gy1 = ofgl_vp_y + ofgl_vp_h + OFGL_GUARD_Y;
+	/* The view model is split by its bones as soon as it leaves the narrow
+	 * band: each part then has its own range of distances (pocket_studio_skin.inc). */
+	ofgl_band_far = hlp_band_cv && hlp_band_cv->value && ofgl_view_scale == 1.0f &&
+		ofgl_supports(HLP_GPU_CAP_WIDE) ? OFGL_BAND_FAR : 0.0f;
 
 	ofgl_view_left = ofgl_pc_xc - ofgl_vp_x;
 	ofgl_view_right = ofgl_vp_x + ofgl_vp_w - ofgl_pc_xc;
@@ -2084,6 +2126,22 @@ ofgl_uv_floor(float v)
 
 #include "pocket_gl_fallback.inc"
 
+#ifdef HLP_CHECK_WORK
+/* The commands of both ways to draw a face close to the eye (pocket_gl_near.inc):
+ * 0 from ofgl_emit_ctri, which then sends nothing, 1 from the short way. */
+#define HLP_NEAR_NOTES 192u
+static uint32_t hlp_near_notes[2][HLP_NEAR_NOTES][18];
+static unsigned hlp_near_noted[2];
+static int hlp_near_noting;
+static void hlp_near_note(int way,const uint32_t *words,uint32_t adds)
+{
+	const unsigned n=hlp_near_noted[way]++;
+	if(n>=HLP_NEAR_NOTES)return;
+	memcpy(hlp_near_notes[way][n],words,17*sizeof(uint32_t));
+	hlp_near_notes[way][n][17]=adds;
+}
+#endif
+
 /* Emit a finite, visible triangle. Returns 1 if it reached the GPU. */
 static int
 ofgl_emit_ctri(const ofgl_cvert_t *v0, const ofgl_cvert_t *v1,
@@ -2204,6 +2262,9 @@ ofgl_emit_ctri(const ofgl_cvert_t *v0, const ofgl_cvert_t *v1,
 	words[12] = ((uint32_t)v1->rgb << 16) | v0->rgb;
 	words[13] = v2->rgb;
 
+#ifdef HLP_CHECK_WORK
+	if(hlp_near_noting){hlp_near_note(0,words,hlp_lm_tri?hlp_lm_adds(hlp_lm_cs,hlp_lm_ct,(int)base_s,(int)base_t):0);return 1;}
+#endif
 	if (alpha != ofgl_batch_alpha)
 	{
 		ofgl_setup_tri_state(ofgl_batch_tex, alpha);
@@ -2221,8 +2282,15 @@ ofgl_emit_ctri(const ofgl_cvert_t *v0, const ofgl_cvert_t *v1,
 	return submitted;
 }
 
+#include "pocket_gl_same_state.inc"
+static void ofgl_setup_tri_state_long(const ofq2_texture_t *tex, int alpha);
 OF_FASTTEXT static void
 ofgl_setup_tri_state(const ofq2_texture_t *tex, int alpha)
+{
+	if (!hlp_same_state(tex, alpha)) ofgl_setup_tri_state_long(tex, alpha);
+}
+static void __attribute__((noinline))
+ofgl_setup_tri_state_long(const ofq2_texture_t *tex, int alpha)
 {
 	/* Reserved/unsupported fields stay zero. Initialize every changing field
 	 * below, without clearing the same full descriptor for every surface. */
@@ -2253,10 +2321,10 @@ ofgl_setup_tri_state(const ofq2_texture_t *tex, int alpha)
 	{
 		alpha_key=hlp_alpha_key(image,alpha);
 		alpha_plane=!alpha_key;
+		if(alpha_key==2)st.tex_addr=hlp_keyed_find(image)->addr;
 	}
-	if(alpha_plane)st.flags|=OFQ2_EMIT_COLORMAP;
-	else if(hlp_lm_draw)st.flags|=OFQ2_EMIT_COLORMAP; /* port B fetches the luxel */
-	else if((hlp_alpha_test||(ofgl_blend_on&&!hlp_light_active)) && image && image->has_alpha) st.flags |= OFQ2_EMIT_SKIP_ZERO;
+	if(alpha_plane||hlp_lm_draw)st.flags|=OFQ2_EMIT_COLORMAP; /* port B fetches the alpha, or the luxel */
+	if(!alpha_plane&&(hlp_alpha_test||(ofgl_blend_on&&!hlp_light_active)) && image && image->has_alpha) st.flags |= OFQ2_EMIT_SKIP_ZERO;
 	if(image && (image->wrap_s==GL_CLAMP||image->wrap_s==GL_CLAMP_TO_EDGE))st.clamp_max[0]=(image->w-1)<<16;
 	if(image && (image->wrap_t==GL_CLAMP||image->wrap_t==GL_CLAMP_TO_EDGE))st.clamp_max[1]=(image->h-1)<<16;
 	st.colormap_id = 0;
@@ -2303,6 +2371,7 @@ ofgl_setup_tri_state(const ofq2_texture_t *tex, int alpha)
 	st.subpix_y = 1;
 	OFQ2_SetTriState(&st);
 	hlp_fragment_setup(alpha,frag,image,alpha_key);
+	hlp_same_state_keep(alpha,image);
 }
 
 /* Arm the GPU for a 3D batch: resolve the texture, refresh the projection
@@ -2500,13 +2569,14 @@ ofgl_begin3d(const ofq2_texture_t **out_tex, float *out_tw, float *out_th, int c
 			tex = &ct->gtex;
 		}
 	}
-	tw = (float)tex->width;
-	th = (float)tex->height;
-	/* The reciprocals depend only on the size; keep them across batches. */
+	/* The size as floats and the reciprocals depend only on the size; keep
+	 * them across batches. */
 	{
 		static unsigned inv_w = ~0u, inv_h = ~0u;
-		if (tex->width != inv_w) { inv_w = tex->width; ofgl_inv_tw = 1.0f / tw; }
-		if (tex->height != inv_h) { inv_h = tex->height; ofgl_inv_th = 1.0f / th; }
+		static float size_w, size_h;
+		if (tex->width != inv_w) { inv_w = tex->width; size_w = (float)tex->width; ofgl_inv_tw = 1.0f / size_w; }
+		if (tex->height != inv_h) { inv_h = tex->height; size_h = (float)tex->height; ofgl_inv_th = 1.0f / size_h; }
+		tw = size_w; th = size_h;
 	}
 
 	OFQ2_TexBindDomain(tex);
@@ -2519,7 +2589,7 @@ ofgl_begin3d(const ofq2_texture_t **out_tex, float *out_tw, float *out_th, int c
 	ofgl_batch_alpha = -1;
 	if(ofgl_depth_test&&ofgl_depth_mask&&hlp_alpha_test&&image&&image->has_alpha)hlp_frame_has_alpha=1;
 	hlp_light_begin();
-	hlp_batch_cpu_reason=hlp_cpu_state_required(image);
+	hlp_batch_cpu_reason=hlp_cpu_state_of(image);
 	if ((!ofgl_blend_on&&!hlp_alpha_test) || hlp_light_active)
 	{
 		ofgl_setup_tri_state(tex, 255);
@@ -2691,38 +2761,41 @@ ofgl_end3d(void)
 #define OFGL_WORLD_VERTS 32
 struct ofgl_world_poly_s
 {
-    /* The header is 64-byte aligned and exactly two cache lines. First line:
-     * what every visible polygon reads each frame: its bounds (cull), what
-     * OFGL_DrawWorldPolys reads to submit it, and the last edge-on/grazing
-     * test (pocket_gl_world.inc HLP_GL_WorldLit). */
+    /* The header is 64-byte aligned and exactly two cache lines. The first is
+     * all that a face needs which is as it was (pocket_gl_quick.inc): its
+     * bounds, its words, the lightmap unit's constants for them (q_adds,
+     * q_kind: the unit's shift, 0 no record), the light they were made with,
+     * the view it was last looked at from and the answer (q_view), and when the
+     * GPU last read the words on that way (q_epoch, hlp_epoch16). */
 	float center[3], extent[3];
+	uint32_t *words; /* follows the header; light indices follow the words */
+	float max_st;
+	uint32_t q_serial,q_view,q_adds;
+	const void *q_plane; /* the face's mplane_t */
+	uint16_t q_light[4];
+	uint8_t q_styles[4],count,q_kind;
+	uint16_t q_epoch;
+    /* Second line: what the ordinary way reads as well: the bounds in the view
+     * bounds_epoch, what the words were made for, and the lightmap unit's
+     * constants as last worked out (HLP_GL_WorldLit), reused while everything
+     * they depend on is unchanged. Of lm_cs, lm_ct, base_s and base_t only the
+     * sums modulo 65536 count (hlp_lm_adds). */
 	unsigned bounds_epoch;
 	float bounds_min_z,bounds_max_z;
-	float max_st;
-	uint32_t *words; /* follows the header; light indices follow the words */
 	uint32_t light_version;
-    uint32_t lm_vtag; /* view of the last edge-on/grazing test */
+    uint32_t lm_sig,lm_gen,lm_until;
+	const float *verts;
     int16_t tex_w,tex_h; /* (int)tw, (int)th of the stored UVs; 0: none */
-    uint8_t count,raw_ok,xyz_ok,word_stride;
+    uint16_t lm_cs,lm_ct;
+    uint16_t base_s,base_t; /* whole-texture rebase subtracted from the stored s/t (texels) */
+    uint16_t lm_texnum,spare,lm_bw,lm_bh; /* page, stored size of the texture */
+    uint16_t lm_epoch; /* hlp_lm.serial */
+    uint16_t fetch_used; /* hlp_epoch16 of the last fetch on the ordinary way, 0: none */
+    uint8_t raw_ok,xyz_ok,word_stride,lm_shift;
     int8_t bounds_inside; /* -1 or OFGL_BOUNDS_* bits */
     int8_t lm_block; /* -2 or -1 (ofgl_lm_index) */
     uint8_t fetch; /* OFGL_WORLD_FETCH_* */
-    uint8_t lm_verdict; /* outcome of that test */
-    /* Second line: the lightmap unit's constants of a single-pass face as
-     * last worked out (HLP_GL_WorldLit), reused while everything they depend
-     * on is unchanged, and what only some draws read. */
-    uint16_t lm_kw,lm_kh;
-    float lm_k2; /* texel density of the face for the stored size lm_kw x lm_kh (HLP_LM_GRAZE) */
-    uint8_t lm_shift,lm_mode;
-    uint16_t lm_texnum,lm_bw,lm_bh;
-    uint32_t lm_epoch,lm_sig,lm_gen,lm_until;
-    const void *lm_base;
-    int lm_cs,lm_ct;
-	const float *verts;
-    int base_s,base_t; /* whole-texture rebase subtracted from the stored s/t (texels) */
-    unsigned fetch_used;
     uint8_t offset; /* bytes from the allocation to this header */
-    uint8_t spare[3];
 };
 #define OFGL_WORLD_FETCH_PUBLISHED 1u
 #define OFGL_WORLD_FETCH_DISABLED 2u
@@ -2967,8 +3040,8 @@ ofgl_geometry_tri(int i0, int i1, int i2, ofgl_cvert_t *a,
 
 /* -1 = wholly outside; otherwise bits describe safe containment. A face
  * crossing the viewport can still be transformed entirely by the GPU when
- * its projected bounds fit the walker's guard band (not just int16 x/y).
- * The 13-bit subpixel edge divisor limits total vertical extent to <512 px. */
+ * its projected bounds fit the walker's guard band (not just int16 x/y):
+ * ofgl_band_far says which of the two, see OFGL_BAND_NEAR. */
 #define OFGL_BOUNDS_VIEW 1
 #define OFGL_BOUNDS_GUARD 2
 /* Keep the compiler from fusing a product into a later addition: the result
@@ -3005,7 +3078,9 @@ ofgl_box_bounds(const float center[3], const float extent[3], float *min_z, floa
 	}
 	const float near_z = dmr[0] + ofgl_pc_near;
 	const float far_z = dpr[0] + ofgl_pc_near;
-	float gx = (OFGL_GUARD_X - 2) * near_z, gy = (OFGL_GUARD_Y - 2) * near_z;
+	const float band = __builtin_fminf(__builtin_fmaf(near_z, OFGL_BAND_SLOPE, OFGL_BAND_NEAR), ofgl_band_far);
+	float gx = __builtin_fmaxf(band, OFGL_GUARD_X - 2) * near_z;
+	float gy = __builtin_fmaxf(band, OFGL_GUARD_Y - 2) * near_z;
 	OFGL_OPAQUE_F(gx);
 	OFGL_OPAQUE_F(gy);
 	int out = (dpr[1] < 0.0f) | (dpr[2] < 0.0f) | (dpr[3] < 0.0f) | (dpr[4] < 0.0f);
@@ -3131,10 +3206,19 @@ ofgl_world_project_original(const float xyz[3], ofgl_cvert_t *v)
 	return 1;
 }
 
+/* HLP_GPU_ReadEpoch for the 16-bit fields of a polygon, never 0. After 65,535
+ * epochs a number comes back: one wait too many then. */
+static inline uint16_t hlp_epoch16(void)
+{
+    const uint16_t epoch=(uint16_t)HLP_GPU_ReadEpoch();
+    return epoch?epoch:1u;
+}
 static void hlp_world_write_barrier(ofgl_world_poly_t *p)
 {
+    p->q_kind=0;
     if(p->fetch_used){
-        if(p->fetch_used==HLP_GPU_ReadEpoch())OFQ2_Finish();
+        const uint16_t epoch=hlp_epoch16();
+        if(p->fetch_used==epoch||p->q_epoch==epoch)OFQ2_Finish();
         p->fetch_used=0;
         /* Changing atlas/material records retain inline commands after their
          * first mutation, avoiding repeated DMA lifetime barriers. */
@@ -3148,14 +3232,14 @@ static __attribute__((noinline)) void hlp_world_submit_fans_lit(const hlp_wide_f
     ofgl_world_poly_t *const *polys,unsigned count,unsigned cull)
 {
     if(!HLP_GPU_DrawWideFansLit(fans,adds,count,cull))__builtin_trap();
-    unsigned epoch=HLP_GPU_ReadEpoch();
-    for(unsigned i=0;i<count;i++)if(fans[i].fetch)polys[i]->fetch_used=epoch;
+    const uint16_t epoch=hlp_epoch16();
+    for(unsigned i=0;i<count;i++)if(fans[i].fetch==1)polys[i]->fetch_used=epoch; /* 2: q_epoch says it */
 }
 static void hlp_world_submit_fans(const hlp_wide_fan_t *fans,
     ofgl_world_poly_t *const *polys,unsigned count,unsigned cull)
 {
     if(!HLP_GPU_DrawWideFans(fans,count,cull))__builtin_trap();
-    unsigned epoch=HLP_GPU_ReadEpoch();
+    const uint16_t epoch=hlp_epoch16();
     /* Tag after emission: another source's write barrier may have drained
      * prior GPU work while this local CPU batch was still being collected. */
     for(unsigned i=0;i<count;i++)if(fans[i].fetch)polys[i]->fetch_used=epoch;
@@ -3178,7 +3262,7 @@ ofgl_world_material_uv(ofgl_world_poly_t *p, float tw, float th)
 			if (p->verts[i * 7 + 4] < bt) bt = p->verts[i * 7 + 4];
 		}
 		bs = floorf(bs) * tw; bt = floorf(bt) * th;
-		p->base_s = (int)bs; p->base_t = (int)bt;
+		p->base_s = (uint16_t)(int)bs; p->base_t = (uint16_t)(int)bt;
 		p->max_st = 1.0f;
 		for (int i = 0; i < p->count; i++)
 		{
@@ -3244,6 +3328,42 @@ ofgl_world_precision(float max_st, float min_z, float max_z)
 }
 
 #include "pocket_gl_lmunit.inc"
+#include "pocket_gl_near.inc"
+
+/* A face that the geometry worker cannot take, triangle by triangle, in any
+ * GL state. Out of line: OFGL_DrawWorldPolys lives in the small fast-text
+ * region, and nearly all of these faces go the way of pocket_gl_near.inc. */
+static __attribute__((noinline)) void
+hlp_world_cpu_face(ofgl_world_poly_t *p,int inside,float tw,float th,int lit,int cs,int ct)
+{
+	ofgl_array_t saved = ofgl_va_vertex;
+	ofgl_va_vertex.ptr = (const uint8_t *)p->verts;
+	ofgl_va_vertex.size = 3; ofgl_va_vertex.stride = 7 * sizeof(float);
+	ofgl_cvert_t verts[OFGL_WORLD_VERTS];
+	for (int i = 0; i < p->count; i++)
+	{
+		const float *v = ofgl_fetch_position(i, &verts[i]);
+		if (ofgl_batch_world) ofgl_world_project_original(v, &verts[i]);
+		/* The inflated surface bounds already prove every vertex lies
+		 * inside all clip planes. Reuse that result on CPU-only cores. */
+		if (inside&OFGL_BOUNDS_VIEW) verts[i].clipcode = verts[i].viewcode = 0;
+		else ofgl_classify_cvert(&verts[i]);
+		verts[i].s = p->verts[i * 7 + 3] * tw;
+		verts[i].t = p->verts[i * 7 + 4] * th;
+		verts[i].rgb = p->words[i * p->word_stride + (p->word_stride==6?0:2)] >> 16;
+		verts[i].a = (ofgl_lm_active ||
+			(ofgl_tex2d_enabled && ofgl_texenv_mode(0) == GL_REPLACE)) ? 255 :
+			(uint8_t)(ofgl_cur_color[3] * 255.0f + 0.5f);
+		verts[i].attrs_valid = 1;
+	}
+	/* CPU-clipped triangles rebase their coordinates one by one:
+	 * ofgl_emit_ctri adds each triangle's base to these face constants. */
+	if(lit){hlp_lm_tri=1;hlp_lm_cs=cs;hlp_lm_ct=ct;}
+	for (int i = 1; i + 1 < p->count; i++)
+		ofgl_cached_tri(0, i, i + 1, &verts[0], &verts[i], &verts[i + 1], tw, th);
+	hlp_lm_tri=0;
+	ofgl_va_vertex = saved;
+}
 
 OF_FASTTEXT void
 OFGL_DrawWorldPolys(ofgl_world_poly_t *const *polys, int count)
@@ -3260,7 +3380,8 @@ OFGL_DrawWorldPolys(ofgl_world_poly_t *const *polys, int count)
 	 * cached single face before preparing texture, fragment and array state.
 	 * A changed camera must first refresh its projection in begin3d. */
 	float first_min_z=0,first_max_z=0;
-	int first_inside=0,first_bounds_valid=count==1&&!ofgl_obj_dirty;
+	/* (one that came by the short way was looked at in this view) */
+	int first_inside=0,first_bounds_valid=count==1&&!ofgl_obj_dirty&&!(lit&&(lit[0].on&HLP_LM_QUICK));
 	if(first_bounds_valid){
 		ofgl_world_prepare();
 		first_inside=ofgl_world_bounds(polys[0],&first_min_z,&first_max_z);
@@ -3268,7 +3389,7 @@ OFGL_DrawWorldPolys(ofgl_world_poly_t *const *polys, int count)
 	}
 	OFGL_SetWorldDraw(1);
 	/* begin3d arms the surface state: for lit faces when the batch starts with one. */
-	int lit_now=lit?lit[0].on:0;
+	int lit_now=lit?lit[0].on&7:0;
 	hlp_lm_begin_shift=(unsigned)lit_now;hlp_lm_begin_base=hlp_lm.base;
 	if (!ofgl_begin3d(&tex, &tw, &th, 0)) {hlp_lm_begin_shift=0;hlp_lm_draw=0;HLP_GPU_LightmapIntent(0,0,0);return;}
 	if(lit)hlp_lm_sync(); /* changed luxels first, in stream order */
@@ -3303,20 +3424,26 @@ OFGL_DrawWorldPolys(ofgl_world_poly_t *const *polys, int count)
 	}
 	unsigned cull = ofgl_cull_on ?
 		((ofgl_cull_face == GL_FRONT) == (ofgl_front_face == GL_CCW) ? 1u : 2u) : 0u;
-	ofgl_array_t saved = ofgl_va_vertex;
 	const unsigned fetch_ok = ofgl_supports(HLP_GPU_CAP_FETCH) && hlp_fetch_cv->value;
 	/* Bias/offset state changes only on CPU triangles: re-arm after those. */
 	int offset_ready = 0;
+	int near=-1; /* hlp_near_plain, asked at the first face that needs it */
 	hlp_wide_fan_t fans[8];ofgl_world_poly_t *fan_polys[8];unsigned fan_count=0;
 	uint32_t fan_adds[8];
+	/* Is the batch what the records of pocket_gl_quick.inc suppose? Then
+	 * nothing has to be asked of a face that came that way. */
+	int quick=geometry&&fetch_ok&&!hlp_light_active&&material.block==-1&&material.version==0xffffu;
 	for (int n = 0; n < count; n++)
 	{
 		ofgl_world_poly_t *p = polys[n];
 		float min_z = first_min_z, max_z = first_max_z;
-		int inside = first_bounds_valid ? first_inside : ofgl_world_bounds(p, &min_z, &max_z);
+		const int on=lit?lit[n].on:0,want_lit=on&7,straight=quick&&(on&HLP_LM_QUICK);
+		int inside=0;
+		if(!straight){
+		inside = first_bounds_valid ? first_inside : ofgl_world_bounds(p, &min_z, &max_z);
 		if (inside < 0) continue;
 		ofgl_world_material(p, tw, th, &material);
-		const int want_lit=lit?lit[n].on:0;
+		}
 		if(want_lit!=lit_now){
 			/* Lit and ordinary faces differ in the surface state (port-B
 			 * flag) and in the unit's enable, page and block faces in the
@@ -3328,6 +3455,17 @@ OFGL_DrawWorldPolys(ofgl_world_poly_t *const *polys, int count)
 			}
 			hlp_lm_mode(want_lit,lit_now,tex);lit_now=want_lit;offset_ready=0;
 		}
+		if(straight){
+			if(!offset_ready){hlp_gpu_offset_setup();offset_ready=1;}
+			if(!ofgl_geometry_state_ready&&!OFQ2_SetObjectState(&ofgl_world_object)){quick=0;n--;continue;}
+			ofgl_geometry_state_ready=1;ofgl_gpu_pending=1;hlp_geometry_triangles+=p->count-2;
+			fan_polys[fan_count]=p;fan_adds[fan_count]=(uint32_t)lit[n].cs;
+			fans[fan_count++]=(hlp_wide_fan_t){p->words,p->count,2};
+			if(fan_count==8){hlp_world_submit_fans_lit(fans,fan_adds,fan_polys,fan_count,cull);fan_count=0;}
+			continue;
+		}
+		/* the face's own constants, before the rebase */
+		const int lit_cs=!lit?0:(on&HLP_LM_QUICK)?p->lm_cs:lit[n].cs,lit_ct=!lit?0:(on&HLP_LM_QUICK)?p->lm_ct:lit[n].ct;
 		/* The raw path has fixed zi=256/z. Bound s*zi and t*zi below the
 		 * derive saturation threshold. Near/guard-crossing faces retain CPU
 		 * clipping; ordinary viewport crossings stay on the geometry worker. */
@@ -3349,7 +3487,7 @@ OFGL_DrawWorldPolys(ofgl_world_poly_t *const *polys, int count)
 			}
 #endif
             fan_polys[fan_count]=p;
-			if(lit_now)fan_adds[fan_count]=hlp_lm_adds(lit[n].cs,lit[n].ct,p->base_s,p->base_t);
+			if(lit_now)fan_adds[fan_count]=hlp_lm_adds(lit_cs,lit_ct,p->base_s,p->base_t);
 			fans[fan_count++]=(hlp_wide_fan_t){p->words,p->count,fetch};
 			ofgl_geometry_state_ready=1;ofgl_gpu_pending=1;hlp_geometry_triangles+=p->count-2;
 			if(hlp_light_active)hlp_light_damage_bounds(p->center,p->extent,min_z,max_z);
@@ -3369,7 +3507,7 @@ OFGL_DrawWorldPolys(ofgl_world_poly_t *const *polys, int count)
 		if(lit_now){hlp_lm_cell_label(&lit[n]);HLP_GPU_LightmapTag(0xda000000u|((reason?8u|reason:15u)<<20)|lit[n].tpp);}
 #endif
 		/* A lit face's own fan: its constants directly in front of it. */
-		if(!reason&&lit_now)HLP_GPU_LightmapFace(hlp_lm_adds(lit[n].cs,lit[n].ct,p->base_s,p->base_t));
+		if(!reason&&lit_now)HLP_GPU_LightmapFace(hlp_lm_adds(lit_cs,lit_ct,p->base_s,p->base_t));
 		if (!reason &&
 			(ofgl_geometry_state_ready || OFQ2_SetObjectState(&ofgl_world_object)) &&
 			(p->word_stride==6?HLP_GPU_DrawWideFan(p->words,p->count,cull):OFQ2_DrawGeometryFan(p->words,p->count,cull)))
@@ -3382,33 +3520,22 @@ OFGL_DrawWorldPolys(ofgl_world_poly_t *const *polys, int count)
 			continue;
 		}
 		hlp_world_cpu_reason[reason]++;
-		offset_ready=0;
-
-		ofgl_va_vertex.ptr = (const uint8_t *)p->verts;
-		ofgl_va_vertex.size = 3; ofgl_va_vertex.stride = 7 * sizeof(float);
-		ofgl_cvert_t verts[OFGL_WORLD_VERTS];
-		for (int i = 0; i < p->count; i++)
-		{
-			const float *v = ofgl_fetch_position(i, &verts[i]);
-			if (ofgl_batch_world) ofgl_world_project_original(v, &verts[i]);
-			/* The inflated surface bounds already prove every vertex lies
-			 * inside all clip planes. Reuse that result on CPU-only cores. */
-			if (inside&OFGL_BOUNDS_VIEW) verts[i].clipcode = verts[i].viewcode = 0;
-			else ofgl_classify_cvert(&verts[i]);
-			verts[i].s = p->verts[i * 7 + 3] * tw;
-			verts[i].t = p->verts[i * 7 + 4] * th;
-			verts[i].rgb = p->words[i * p->word_stride + (p->word_stride==6?0:2)] >> 16;
-			verts[i].a = (ofgl_lm_active ||
-				(ofgl_tex2d_enabled && ofgl_texenv_mode(0) == GL_REPLACE)) ? 255 :
-				(uint8_t)(ofgl_cur_color[3] * 255.0f + 0.5f);
-			verts[i].attrs_valid = 1;
+		if(near<0)near=geometry&&hlp_near_plain(tw,th,opaque.a);
+		if(near&&p->word_stride==6&&p->xyz_ok){
+#ifdef HLP_CHECK_WORK
+			hlp_near_noted[0]=hlp_near_noted[1]=0;hlp_near_noting=1;
+			hlp_world_cpu_face(p,inside,tw,th,lit_now,lit_cs,lit_ct);
+			hlp_near_noting=0;
+			hlp_near_face(p,inside&OFGL_BOUNDS_VIEW,lit_now,lit_cs,lit_ct);
+			hlp_near_compare("face",p->count);
+			continue;
+#endif
+			/* (leaves the offset as the worker's faces have it) */
+			hlp_near_face(p,inside&OFGL_BOUNDS_VIEW,lit_now,lit_cs,lit_ct);
+			continue;
 		}
-		/* CPU-clipped triangles rebase their coordinates one by one:
-		 * ofgl_emit_ctri adds each triangle's base to these face constants. */
-		if(lit_now){hlp_lm_tri=1;hlp_lm_cs=lit[n].cs;hlp_lm_ct=lit[n].ct;}
-		for (int i = 1; i + 1 < p->count; i++)
-			ofgl_cached_tri(0, i, i + 1, &verts[0], &verts[i], &verts[i + 1], tw, th);
-		hlp_lm_tri=0;
+		offset_ready=0;
+		hlp_world_cpu_face(p,inside,tw,th,lit_now,lit_cs,lit_ct);
 	}
 	if(fan_count){
 		if(lit_now)hlp_world_submit_fans_lit(fans,fan_adds,fan_polys,fan_count,cull);
@@ -3417,7 +3544,6 @@ OFGL_DrawWorldPolys(ofgl_world_poly_t *const *polys, int count)
 	/* The unit stays armed for the next lit batch; the first surface state
 	 * without the port-B flag switches it off (OFQ2_SetTriState). */
 	hlp_lm_draw=0;HLP_GPU_LightmapIntent(0,0,0);
-	ofgl_va_vertex = saved;
 	ofgl_end3d();
 }
 
@@ -3698,6 +3824,7 @@ ofgl_Enable(GLenum cap)
 {
 	const int *state=hlp_cap_state(cap);
 	hlp_state_flush(state&&*state!=1);
+	if(state&&*state!=1)hlp_state_changed();
 	switch (cap)
 	{
 		case GL_TEXTURE_1D: case GL_TEXTURE_2D:	ofgl_tex2d_on[ofgl_active_tmu] = 1; break;
@@ -3717,6 +3844,7 @@ ofgl_Disable(GLenum cap)
 {
 	const int *state=hlp_cap_state(cap);
 	hlp_state_flush(state&&*state!=0);
+	if(state&&*state!=0)hlp_state_changed();
 	if(cap==GL_BLEND){hlp_light_finish();hlp_light_blocked=0;}
 	switch (cap)
 	{
@@ -3749,6 +3877,7 @@ static void
 ofgl_DepthMask(GLboolean flag)
 {
 	hlp_state_flush(ofgl_depth_mask != (flag ? 1 : 0));
+	if (ofgl_depth_mask != (flag ? 1 : 0)) hlp_state_changed();
 	ofgl_depth_mask = flag ? 1 : 0;
 }
 
@@ -3851,7 +3980,7 @@ ofgl_Clear(GLbitfield mask)
 			 * "infinitely far" for the 1/z depth convention, which is what the
 			 * TEST_WRITE mode wants. */
 			OFQ2_ClearRect(ofgl_zbuf, ofgl_z_major, ofgl_fb_width * OFGL_Z_BYTES,
-				ofgl_fb_height, 0);
+				ofgl_fb_height, OFQ2_CLEAR_GPU_ONLY);
 			ofgl_gpu_pending = 1;
 		}
 		else
@@ -4004,6 +4133,8 @@ static void hlp_retire(void *pixels,void *alpha,size_t bytes)
 static void
 ofgl_release_tex(ofgl_tex_t *tex)
 {
+    if(tex->quick)hlp_quick_serial++;
+    if(tex->alpha)hlp_decal_drop((unsigned)(tex-ofgl_tex)); /* lit copies of a decal share its alpha plane */
     /* Submitted draws keep their immutable upload alive until retirement. */
     hlp_retire(tex->allocation?tex->allocation:tex->texels,tex->alpha,(size_t)tex->w*tex->h*(tex->alpha?3:2));
 	ofgl_3d_tex_bytes -= tex->heap_bytes;
@@ -4302,15 +4433,16 @@ static inline void hlp_alpha_count(ofgl_tex_t *t,uint8_t a,int sign)
 }
 /* whole: the texel/alpha storage was (re)written outside the rectangle too
  * (new allocation or a copy), so every line must be committed. */
-/* The texels of this rectangle changed: so must the fast-tier copy. */
-static void ofgl_dirty_copy(ofgl_tex_t *t,int x,int y,int w,int h,int whole,uint32_t was_not_opaque)
+/* The texels of this rectangle changed: so must the fast-tier copy. alpha: so
+ * may the alpha plane have. */
+static void ofgl_dirty_copy(ofgl_tex_t *t,int x,int y,int w,int h,int whole,int alpha)
 {
     if(t->fast_valid&&t->fast_epoch==OFQ2_FastEpoch()){
         if(t->alpha&&!t->fast_has_alpha)t->fast_valid=0; /* new alpha plane: rebuild the copy */
         else{
             uint16_t y0=(uint16_t)y,y1=(uint16_t)(y+h);
             if(whole){y0=0;y1=t->h;}
-            if(t->alpha&&(whole||was_not_opaque||t->alpha_not_opaque))t->alpha_dirty=1;
+            if(t->alpha&&alpha)t->alpha_dirty=1;
             const int first=t->dirty_y1<=t->dirty_y0;
             if(first){t->dirty_y0=y0;t->dirty_y1=y1;}
             else{if(y0<t->dirty_y0)t->dirty_y0=y0;if(y1>t->dirty_y1)t->dirty_y1=y1;}
@@ -4327,10 +4459,25 @@ void HLP_GL_LightmapTouch(int texnum,int x,int y,int w,int h)
 {
     if(texnum<=0||texnum>=OFGL_MAX_TEX||!ofgl_tex[texnum].texels)return;
     ofgl_tex_t *t=&ofgl_tex[texnum];
-    ofgl_dirty_copy(t,x,y,w,h,0,t->alpha_not_opaque);
+    ofgl_dirty_copy(t,x,y,w,h,0,t->alpha_not_opaque!=0);
     t->flush_epoch=hlp_texture_flush_epoch;
     t->gtex_valid=0;
     t->version=++hlp_texture_version;
+}
+/* One row of four-byte texels to RGB565 as if all were opaque (black becomes 1,
+ * because 0 is the colour key). Returns the AND of the source texels: its top
+ * byte is 255 only if every alpha byte is. */
+static uint32_t hlp_row_to_565(uint16_t *d,const uint32_t *s,int w,int bgra)
+{
+    uint32_t all=~0u;
+    if(bgra)for(int i=0;i<w;i++){
+        uint32_t p=s[i],c=((p>>8)&0xf800)|((p>>5)&0x7e0)|((p>>3)&0x1f);
+        all&=p;d[i]=c+(c==0);
+    } else for(int i=0;i<w;i++){
+        uint32_t p=s[i],c=((p&0xf8)<<8)|((p>>5)&0x7e0)|((p>>19)&0x1f);
+        all&=p;d[i]=c+(c==0);
+    }
+    return all;
 }
 static void ofgl_upload_pixels(ofgl_tex_t *t,int x,int y,int w,int h,GLenum format,const void *pixels,int whole)
 {
@@ -4343,6 +4490,13 @@ static void ofgl_upload_pixels(ofgl_tex_t *t,int x,int y,int w,int h,GLenum form
          * generic loop below, without the per-texel unpack call. */
         const uint8_t *src=pixels;
         const int ri=(format==GL_BGRA||format==GL_BGR)?2:0,bi=2-ri,has_a=bytes==4;
+        if(!t->alpha&&has_a&&!(((uintptr_t)src|row)&3)){
+            /* Opaque pictures, most of them, are done after this. A row with
+             * other alpha stops it, and the code below writes every row again. */
+            int j=0;
+            while(j<h&&hlp_row_to_565(t->texels+(size_t)(y+j)*t->w+x,(const uint32_t *)(src+j*row),w,ri)>>24==255)j++;
+            if(j==h)goto converted;
+        }
         if(!t->alpha&&has_a){
             int found=0;
             for(int j=0;j<h&&!found;j++){
@@ -4371,11 +4525,21 @@ static void ofgl_upload_pixels(ofgl_tex_t *t,int x,int y,int w,int h,GLenum form
             } else if(!ad)for(int i=0;i<w;i++,s+=bytes){
                 uint16_t color=((s[ri]&248)<<8)|((s[1]&252)<<3)|(s[bi]>>3);
                 d[i]=color?color:1;
-            } else for(int i=0;i<w;i++,s+=bytes){
-                uint8_t a=has_a?s[3]:255;
-                uint16_t color=((s[ri]&248)<<8)|((s[1]&252)<<3)|(s[bi]>>3);
-                d[i]=a? (color?color:1):0;
-                hlp_alpha_count(t,ad[i],-1);ad[i]=a;hlp_alpha_count(t,a,1);
+            } else{
+                int not_opaque=0,partial=0;
+                for(int i=0;i<w;i++,s+=bytes){
+                    unsigned a=has_a?s[3]:255,old=ad[i];
+                    if(a){
+                        uint16_t color=((s[ri]&248)<<8)|((s[1]&252)<<3)|(s[bi]>>3);
+                        d[i]=color?color:1;
+                    }else d[i]=0;
+                    if(a!=old){
+                        not_opaque+=(a!=255)-(old!=255);
+                        partial+=(a-1u<254u)-(old-1u<254u);
+                        ad[i]=a;
+                    }
+                }
+                t->alpha_not_opaque+=not_opaque;t->alpha_partial+=partial;
             }
         }
         goto converted;
@@ -4421,7 +4585,7 @@ converted:
      * samples them from the copy, which keeps the face's own light. If the face
      * is drawn in two passes after all, HLP_GL_LightmapTouch brings them over. */
     const int aside=hlp_lm_aside&&!whole&&t->fast_valid&&t->fast_epoch==OFQ2_FastEpoch();
-    if(!aside)ofgl_dirty_copy(t,x,y,w,h,whole,was_not_opaque);
+    if(!aside)ofgl_dirty_copy(t,x,y,w,h,whole,whole||was_not_opaque||t->alpha_not_opaque);
     /* A page homed in the lightmap unit's atlas: these rows go there too. */
     if(t->lm_slot&&!(hlp_lm_unread&&!whole)){
         if(whole)hlp_lm_touch(t,0,0,t->w,t->h);
@@ -4431,8 +4595,9 @@ converted:
     t->flush_epoch=hlp_texture_flush_epoch;
     t->gtex_valid=0;
     t->version=++hlp_texture_version;
-    if(whole)t->lm_gen=t->version;
+    if(whole){t->lm_gen=t->version;if(t->quick)hlp_quick_serial++;}
 }
+#include "pocket_gl_stylelight.inc"
 /* Bind a dynamic texture to its fast-tier copy, creating it when needed.
  * Returns 0 when the fast tier is unavailable or full (SDRAM path). */
 static int hlp_dynamic_fast_bind(ofgl_tex_t *t)
@@ -4632,10 +4797,12 @@ ofgl_noop(void)
 {
 }
 
+#include "pocket_gl_decal.inc"
 #include "pocket_gl_api.inc"
 #include "pocket_gl_core.inc"
 #include "pocket_gl_litcache.inc"
 #include "pocket_gl_world.inc"
+#include "pocket_gl_quick.inc"
 #include "pocket_gl_performance.inc"
 
 static void hlp_poll_completed_flip(void)
@@ -4830,6 +4997,9 @@ HLP_GL_Init(void *win)
 	 * path. The depth buffer uses the uncached alias for GPU/CPU visibility. */
 	/* bisect switches; see the OFGL_DRAW_* notes */
 	hlp_gpu_cv = Cvar_Get("gl_pocket_gpu", "1", 0);
+#ifdef HLP_CHECK_WORK
+	hlp_short_cv = Cvar_Get("gl_pocket_short", "1023", 0);
+#endif
 	hlp_quad_cv = Cvar_Get("gl_pocket_quadbatch", "1", 0);
 	hlp_profile_cv = Cvar_Get("gl_pocket_profile", "0", 0);
     extern void HLP_GL_StudioLODInit(void);
@@ -4838,11 +5008,13 @@ HLP_GL_Init(void *win)
 	hlp_frame_histogram_reset(&hlp_frame_hist);
 	hlp_profile_mode=0;
 	hlp_fragment_cv = Cvar_Get("gl_pocket_fragment", "1", 0);
-	hlp_light_cv = Cvar_Get("gl_pocket_lightmaps", "7", 0);   /* 7: no grazing limit (6: the old limit) */
+	hlp_light_cv = Cvar_Get("gl_pocket_lightmaps", "7", 0);   /* 7: no grazing limit, decals after the lighting (8: decals before the lightmap pass, 9: masked entities in two passes, 6: all of that and the old limit) */
 	hlp_shader_cv = Cvar_Get("gl_pocket_shader", "1", 0); /* material shader (OS30_SHADER cores) */
 	hlp_fade_cv = Cvar_Get("gl_pocket_fadetint", "1", 0); /* screen fade as the shader's post tint */
 	hlp_queue_cv = Cvar_Get("gl_pocket_queue", "2", 0); /* GPU software queue: 0 off, 1 on, 2 auto */
 	hlp_rigpartial_cv = Cvar_Get("gl_pocket_rigpartial", "0", 0); /* GPU skinning of world models by bones (slower in qsim) */
+	hlp_band_cv = Cvar_Get("gl_pocket_band", "1", 0); /* the GPU clips what reaches far beyond the viewport (0: the CPU does) */
+	hlp_rigfit_cv = Cvar_Get("gl_pocket_rigfit", "1.6", 0); /* how near to the eye the GPU may place a world model */
 	/* Picture-changing experiments, all off by default */
 	hlp_lmwarm_cv = Cvar_Get("gl_pocket_lmwarm", "4096", 0);   /* lightmap atlas rows warmed a frame (0: the old 128) */
 	hlp_lmedge_cv = Cvar_Get("gl_pocket_lmedge", "0", 0);   /* 0: edge-on faces single pass too (1: the old two-pass rule) */
@@ -4875,6 +5047,8 @@ HLP_GL_Init(void *win)
 	{
 		hlp_gl_probe();
 		ofgl_gpu_caps=HLP_GPU_Capabilities();
+		hlp_fragment_refresh();
+		hlp_state_forget();
 		hlp_upload_cmd_refresh();
 		ofgl_geometry_state_ready=0;
 		hlp_lit_cv = Cvar_Get("gl_pocket_litcache", OFQ2_Supports(HLP_GPU_CAP_FRAGMENT)?"0":"1", 0);
@@ -4904,6 +5078,7 @@ HLP_GL_Init(void *win)
 				ofgl_zbuf = (uint8_t *)of_uncached(aligned);
 				ofgl_z_base = (uint32_t)(uintptr_t)ofgl_zbuf;
 				ofgl_z_major = ofgl_fb_width * OFGL_Z_BYTES;
+				hlp_state_forget();
 				ofgl_gpu_ok = 1;
 			}
 		}
@@ -4915,6 +5090,7 @@ HLP_GL_Init(void *win)
 		Com_Printf("of_gl1: 3D initialization failed: RGB565 GPU or depth buffer unavailable\n");
 		OFQ2_Shutdown();
 		ofgl_gpu_caps=0;
+		hlp_fragment_refresh();
 		return false;
 	}
 	Com_Printf("of_gl1: framebuffer %dx%d RGB565 truecolor; 2D HUD + GPU-raster 3D\n",
@@ -4962,6 +5138,7 @@ static void hlp_gl_acquire(void)
     OFQ2_NotifyFlipRetired();ofgl_gpu_pending=0;
     hlp_texture_frame++; /* every draw of earlier frames has retired */
     hlp_upload_cmd_refresh();
+    hlp_fragment_refresh();
     hlp_flip_fence=0;hlp_draw_index=next;
     ofgl_framebuffer=(uint8_t *)of_uncached(of_video_buffer_addr(next));
     ofgl_fb_clear.fb=NULL;
@@ -4975,7 +5152,7 @@ static void hlp_gl_acquire(void)
         ofgl_clear_fb565();ofgl_clear565=saved_color;
     }
     if((hlp_deferred_clear&GL_DEPTH_BUFFER_BIT)&&ofgl_zbuf){
-        OFQ2_ClearRect(ofgl_zbuf,ofgl_z_major,ofgl_fb_width*OFGL_Z_BYTES,ofgl_fb_height,0);
+        OFQ2_ClearRect(ofgl_zbuf,ofgl_z_major,ofgl_fb_width*OFGL_Z_BYTES,ofgl_fb_height,OFQ2_CLEAR_GPU_ONLY);
         ofgl_gpu_pending=1;
     }
     hlp_deferred_clear=0;
@@ -5080,6 +5257,7 @@ HLP_GL_Shutdown(void)
 	 * memory referenced by the GPU, including SDRAM textures and depth. */
 	OFQ2_Shutdown();
 	ofgl_gpu_caps=0;
+	hlp_fragment_refresh();
 	hlp_retire_collect();
 	HLP_GL_ResetWorld();
 	Com_Printf("HLP_GPU_STATS triangles=%u software_triangles=%u software_pixels=%u async_flips=%u texture_copies=%u retirement_stalls=%u\n",

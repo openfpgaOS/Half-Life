@@ -23,6 +23,18 @@ static int hlp_hw_services_available(void)
         HLP_HW_SERVICE(mixer_set_voice_raw_h) && HLP_HW_SERVICE(cache_flush_range);
 }
 
+/* The mixer has 1,979 clocks for each 48 kHz sample and visits its voices in
+ * turn. Voices with the read-ahead cache for immutable samples need 990 to
+ * 1,463 clocks for all 31 (22 kHz effects, memory answering after 32 to 200
+ * clocks). Without it every voice waits for a memory read each time: 16 of
+ * them already take 2,034 clocks when the memory answers after 96. */
+static unsigned hlp_hw_voice_limit(void)
+{
+    const unsigned limit = s_pocket_voices.value >= 1 && s_pocket_voices.value <= 31 ?
+        (unsigned)s_pocket_voices.value : 8;
+    return limit > 16 && !HLP_HW_SERVICE(mixer_alloc_immutable_for_group_h) ? 16 : limit;
+}
+
 typedef struct {
     const wavdata_t *key;
     void *allocation;
@@ -192,6 +204,7 @@ void HLP_HWAudioSetSound(channel_t *ch, sfx_t *sfx)
 {
     ch->sfx = sfx;
     if(!sfx) return;
+    hlp_sound_news = 1;
     int i = hlp_hw_index(ch);
     if(i >= 0) hlp_hw_used[i >> 5] |= 1u << (i & 31);
 }
@@ -245,6 +258,21 @@ static int hlp_hw_paused(const channel_t *ch, int single, int ingame)
     return cls.key_dest != key_menu && !ingame && !FBitSet(ch->flags, FL_CHAN_STATIC_SOUND);
 }
 
+/* The last places are taken. Voices behind channel i may have ended since the
+ * last update; this one would have come to them later. */
+static int hlp_hw_collect(int i, unsigned limit)
+{
+    while(hlp_hw_slots >= limit && (i = HLP_HWAudioNext(i + 1)) < MAX_CHANNELS) {
+        hlp_hw_channel *voice = &hlp_hw_channels[i];
+        channel_t *ch = &snd.channels[i];
+        if(!voice->handle || !ch->sfx || voice->sfx != ch->sfx || of_mixer_handle_active(voice->handle)) continue;
+        ++hlp_hw_ended;
+        if(voice->sentence)hlp_hw_sentence_cursor(ch,voice,voice->limit);
+        S_FreeChannel(ch);
+    }
+    return hlp_hw_slots < limit;
+}
+
 static void hlp_hw_mouth(channel_t *ch, const wavdata_t *wave, int previous, int current)
 {
     if(ch->entchannel != CHAN_VOICE && ch->entchannel != CHAN_STREAM) return;
@@ -273,8 +301,7 @@ void HLP_HWAudioUpdate(void)
     float pitch_scale = (sys_timescale.value + 1.0f) * 0.5f;
     float gain = S_GetMasterVolume();
     if(!(gain >= 0 && gain <= 1)) gain = gain > 1 ? 1 : 0;
-    unsigned voice_limit = s_pocket_voices.value >= 1 && s_pocket_voices.value <= 31 ?
-        (unsigned)s_pocket_voices.value : 8;
+    unsigned voice_limit = hlp_hw_voice_limit();
     for(int i = HLP_HWAudioNext(0); i < MAX_CHANNELS; i = HLP_HWAudioNext(i + 1)) {
         channel_t *ch = &snd.channels[i];
         hlp_hw_channel *voice = &hlp_hw_channels[i];
@@ -359,7 +386,7 @@ void HLP_HWAudioUpdate(void)
         if(loop && initial >= limit)
             initial = wave->loop_start + fmod(initial - wave->loop_start, limit - wave->loop_start);
         if(!(initial >= 0 && initial < limit)) goto software;
-        if(hlp_hw_slots >= voice_limit){reason=1;goto software;}
+        if(hlp_hw_slots >= voice_limit && !hlp_hw_collect(i, voice_limit)){reason=1;goto software;}
         hlp_hw_sample *sample;
         if(ch->words&&ch->words[ch->word_index+1].sfx){
             sample=hlp_hw_sentence_build(ch,voice);

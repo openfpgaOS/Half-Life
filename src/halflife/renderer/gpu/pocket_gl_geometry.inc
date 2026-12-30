@@ -42,6 +42,41 @@ static inline int hlp_zero_copy(const float *src,float *dst)
     if(b<<1)return 0;
     memcpy(dst,&b,sizeof b);return 1;
 }
+/* The world's object state for positions relative to `center` in units of 1/scale,
+ * the finest that 16 bits hold for `largest`, the greatest distance from it along
+ * an axis (at least 1). Returns the scale, or 0 if it would show at `min_z`. */
+static __attribute__((noinline)) float hlp_local_basis(ofq2_object_state_t *object,const float *center,float largest,float min_z)
+{
+    /* the greatest power of two, at least 1, with scale*largest<32760 */
+    union {float f;uint32_t u;} size={largest},scale;
+    scale.u=(14u+2u*127u-(size.u>>23))<<23;
+    if(scale.f*largest>=32760)scale.f*=0.5f;
+    if(scale.f<1)scale.f=1;
+    if(4*fmaxf(fabsf(ofgl_pc_xs),fabsf(ofgl_pc_ys))/(scale.f*min_z)>1.0f/32)return 0;
+    *object=ofgl_world_object;
+    const float c0=center[0]/16384.0f,c1=center[1]/16384.0f,c2=center[2]/16384.0f,unit=4.0f/scale.f;
+    unsigned bad=0;
+    for(int r=0;r<3;r++){
+        const int32_t *const from=ofgl_world_object.matrix[r];
+        const float m0=(float)from[0],m1=(float)from[1],m2=(float)from[2],m3=(float)from[3];
+        float sum=__builtin_fmaf(m0,c0,m3);
+        const union {float f;uint32_t u;} p0={m0*unit},p1={m1*unit},p2={m2*unit};
+        sum=__builtin_fmaf(m1,c1,sum);
+        /* 0x4effffff is 2147483520, the last float below 2^31 */
+        bad|=((p0.u&0x7fffffffu)>0x4effffffu)|((p1.u&0x7fffffffu)>0x4effffffu)|((p2.u&0x7fffffffu)>0x4effffffu);
+        sum=__builtin_fmaf(m2,c2,sum);
+        const union {float f;uint32_t u;} p3={sum};
+        bad|=(p3.u&0x7fffffffu)>0x4effffffu;
+        object->matrix[r][0]=(int32_t)lrintf(p0.f);object->matrix[r][1]=(int32_t)lrintf(p1.f);
+        object->matrix[r][2]=(int32_t)lrintf(p2.f);object->matrix[r][3]=(int32_t)lrintf(p3.f);
+    }
+    return bad?0:scale.f;
+}
+/* A late decal on the ordinary way: its words are kept (pocket_gl_decal_words.inc). */
+static struct hlp_decal_words *hlp_decal_take;
+static void hlp_decal_keep(const uint32_t *vertices,unsigned n,const uint32_t *triangles,unsigned nt,
+    float scale,const float *center,const float *extent,float largest,float max_st,int alpha);
+static void hlp_decal_keep_box(const float *center,const float *extent);
 static int hlp_gl_raw_batch(float tw,float th,const ofgl_cvert_t *ready,
                             const uint32_t *elements,unsigned elements_count,const float *wide_bounds)
 {
@@ -102,7 +137,7 @@ static int hlp_gl_raw_batch(float tw,float th,const ofgl_cvert_t *ready,
         if(ofgl_depth_test&&ofgl_depth_mask)return 0;
         return 1;
     }
-    float center[3]={0,0,0},scale=16,min_z=0,max_z=0;
+    float center[3]={0,0,0},extent[3]={0,0,0},largest=1,scale=16,min_z=0,max_z=0;
     int wide=0;
     ofq2_object_state_t object;
     if(hlp_immediate_2d){
@@ -131,13 +166,16 @@ static int hlp_gl_raw_batch(float tw,float th,const ofgl_cvert_t *ready,
          * Packet coordinates still use the identical wide fixed-point grid. */
         wide=1;scale=256;min_z=wide_bounds[0];max_z=wide_bounds[1];object=ofgl_world_object;
     } else {
-        ofgl_world_prepare();float extent[3],largest=1;
+        ofgl_world_prepare();
         for(int k=0;k<3;k++){
             center[k]=(lo[k]+hi[k])*0.5f;extent[k]=(hi[k]-lo[k])*0.5f+0.01f;
             if(extent[k]>largest)largest=extent[k];
         }
         int bounds=ofgl_box_bounds(center,extent,&min_z,&max_z);
-        if(bounds<0)return 1; /* reject the whole mesh batch before CPU fallback */
+        if(bounds<0){ /* reject the whole mesh batch before CPU fallback */
+            if(hlp_decal_take)hlp_decal_keep_box(center,extent);
+            return 1;
+        }
         if(!(bounds&OFGL_BOUNDS_GUARD)||min_z<16||max_z>4096||!ofgl_world_raw_matrix)return 0;
         /* Distant meshes fit the wide worker's shared 1/256-unit grid.
          * Their matrix then stays constant across batches and entities, as
@@ -150,21 +188,8 @@ static int hlp_gl_raw_batch(float tw,float th,const ofgl_cvert_t *ready,
             scale=256;
             object=ofgl_world_object;
         }else{
-        scale=1;while(scale<=16384&&scale*2*largest<32760)scale*=2;
-        if(4*fmaxf(fabsf(ofgl_pc_xs),fabsf(ofgl_pc_ys))/(scale*min_z)>1.0f/32)return 0;
-        object=ofgl_world_object;
-        for(int r=0;r<3;r++){
-            float translation=ofgl_world_object.matrix[r][3];
-            for(int j=0;j<3;j++){
-                float coefficient=ofgl_world_object.matrix[r][j];
-                translation+=coefficient*(center[j]/16384.0f);
-                float packed=coefficient*(4.0f/scale);
-                if(!ofgl_finite(packed)||fabsf(packed)>2147483520.0f)return 0;
-                object.matrix[r][j]=(int32_t)lrintf(packed);
-            }
-            if(!ofgl_finite(translation)||fabsf(translation)>2147483520.0f)return 0;
-            object.matrix[r][3]=(int32_t)lrintf(translation);
-        }
+            scale=hlp_local_basis(&object,center,largest,min_z);
+            if(!scale)return 0;
         }
     }
     ofgl_tex_t *image=hlp_bound_image();
@@ -229,10 +254,11 @@ static int hlp_gl_raw_batch(float tw,float th,const ofgl_cvert_t *ready,
     if(hlp_light_active){
         if(hlp_immediate_2d)hlp_light_damage(0,0,ofgl_fb_width,ofgl_fb_height);
         else {
-            float extent[3];for(int k=0;k<3;k++)extent[k]=(hi[k]-lo[k])*0.5f+0.01f;
+            for(int k=0;k<3;k++)extent[k]=(hi[k]-lo[k])*0.5f+0.01f;
             hlp_light_damage_bounds(center,extent,min_z,max_z);
         }
     }
+    if(hlp_decal_take)hlp_decal_keep(vertices,n,triangles,nt,wide?0:scale,center,extent,largest,max_st,alpha);
     /* The packet replaced the GPU's vertex slots: a triangle of the same draw
      * that goes out on its own afterwards (ofgl_geometry_tri) must load its
      * vertices again. */
@@ -586,6 +612,7 @@ int HLP_GL_DrawStudio(const short *commands,unsigned vertices,unsigned elements,
      * for every 32-slot packet. Small/near meshes retain packet checks; a
      * guard-bounded part uses the exact same wide grid across its meshes. */
     int shared=0,rest_culled=0;
+    int near=-1; /* hlp_near_plain, asked at the first packet that needs it */
     /* CPU positions exist unless the GPU rig is active and nothing has
      * posed the submodel yet. A chrome draw poses only if a packet cannot be
      * GPU-skinned; from then on it shares the posed submodel bounds. */
@@ -652,16 +679,26 @@ int HLP_GL_DrawStudio(const short *commands,unsigned vertices,unsigned elements,
             }
         }
         hlp_immediate_count=p->count;hlp_immediate_2d=0;
-        if(hlp_gl_raw_batch(tw,th,attrs,p->indices,p->triangles,shared?hlp_studio_bounds:NULL))hlp_array_batches++;
-        else{
-            for(unsigned i=0;i<p->count;i++){
-                ofgl_fetch_position(i,&attrs[i]);ofgl_classify_cvert(&attrs[i]);attrs[i].attrs_valid=1;
-            }
-            for(unsigned i=0;i<p->triangles;i++){
-                uint32_t tri=p->indices[i];unsigned a=tri&31,b=(tri>>5)&31,c=(tri>>10)&31;
-                ofgl_cached_tri(a,b,c,&attrs[a],&attrs[b],&attrs[c],tw,th);
-            }
+        if(hlp_gl_raw_batch(tw,th,attrs,p->indices,p->triangles,shared?hlp_studio_bounds:NULL)){hlp_array_batches++;continue;}
+        if(near<0)near=hlp_near_plain(tw,th,replace?255:alpha);
+#ifndef HLP_CHECK_WORK
+        if(near){hlp_near_packet((const uint8_t *)hlp_immediate[0].xyz,sizeof hlp_immediate[0],attrs,p->count,p->indices,p->triangles);continue;}
+#else
+        if(near){hlp_near_noted[0]=hlp_near_noted[1]=0;hlp_near_noting=1;}
+#endif
+        for(unsigned i=0;i<p->count;i++){
+            ofgl_fetch_position(i,&attrs[i]);ofgl_classify_cvert(&attrs[i]);attrs[i].attrs_valid=1;
         }
+        for(unsigned i=0;i<p->triangles;i++){
+            uint32_t tri=p->indices[i];unsigned a=tri&31,b=(tri>>5)&31,c=(tri>>10)&31;
+            ofgl_cached_tri(a,b,c,&attrs[a],&attrs[b],&attrs[c],tw,th);
+        }
+#ifdef HLP_CHECK_WORK
+        if(near){
+            hlp_near_noting=0;hlp_near_packet((const uint8_t *)hlp_immediate[0].xyz,sizeof hlp_immediate[0],attrs,p->count,p->indices,p->triangles);
+            hlp_near_compare("packet",p->count);
+        }
+#endif
     }
     hlp_model_flush();
     ofgl_va_vertex=saved;ofgl_end3d();hlp_topology_pinned=0;

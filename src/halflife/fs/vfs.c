@@ -392,13 +392,15 @@ int hlp_vfs_init(const char *game_archive, const char *extras_archive)
      * Temporarily disable music after restoring config so older saves cannot
      * re-enable its streaming/decoding cost. Keep effects and speech enabled.
      * Steam's valve.rc starts desktop controller scripts and skips default.cfg. */
-    /* 16 hardware voices: software mixing grows with frame time on slow frames.
-     * Applied after config.cfg so an archived 8 from older builds does not win;
+    /* All 31 hardware voices (16 on kernels without cached samples, see
+     * hlp_hw_voice_limit): what they cannot take is mixed by the CPU, and that
+     * grows with the frame time, so most in a slow fight. Applied after
+     * config.cfg so an archived 8 or 16 from older builds does not win;
      * +s_pocket_voices in halflife.ini ARGS (stuffcmds) still overrides it.
      * con_notifytime 0 keeps engine log lines off the game picture.
      * sv_allow_autoaim only permits auto-aim (an archived 0 would win); the
      * menu's auto-aim option, sv_aim, turns it on and off. */
-    static const char startup[] = "exec default.cfg\nexec pocket.cfg\nexec config.cfg\nMP3Volume 0\ns_pocket_voices 16\ncon_notifytime 0\nsv_allow_autoaim 1\nstuffcmds\n";
+    static const char startup[] = "exec default.cfg\nexec pocket.cfg\nexec config.cfg\nMP3Volume 0\ns_pocket_voices 31\ncon_notifytime 0\nsv_allow_autoaim 1\nstuffcmds\n";
     static const char defaults[] =
         /* One physics step per rendered frame, as long as the frame. A fixed
          * 40 ms step ran zero, one or two times per frame: the camera (taken

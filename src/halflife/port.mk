@@ -49,14 +49,15 @@ ELF := $(PGO_DIR)/halflife$(if $(filter gpu,$(RENDERER)),-gpu)-$(PGO).elf
 endif
 # The SDK linker script with the profiled hot functions listed first in .text
 # (tools/link_order.py; placement only, regenerate with its profile command).
-HOT_ORDER ?= hot_order.txt
+# The two builds have different functions and sizes, so each has its own file.
+HOT_ORDER ?= $(if $(filter use,$(PGO)),hot_order_pgo.txt,hot_order.txt)
 APP_LD := $(OBJ_DIR)/app_ordered.ld
 EXPORTS := $(HLSDK)/server_exports.c $(HLSDK)/client_exports.c \
 	$(XASH)/filesystem_exports.c $(XASH)/renderer_exports.c $(XASH)/menu_exports.c
 MODULE_OBJS := $(HLSDK)/server.o $(HLSDK)/client.o $(XASH)/engine.raw.o \
 	$(XASH)/filesystem.o $(XASH)/renderer.o $(XASH)/menu.o
 SRCS := game/modules.c fs/vfs.c platform/input.c platform/audio.c platform/trig_cache.c platform/visual_pose.c platform/memo_storage.c platform/rigid_pose.c \
-	platform/pocket.c platform/memcmp.c $(EXPORTS)
+	platform/pocket.c platform/memcmp.c platform/strcasecmp.c $(EXPORTS)
 SRCS_CXX = $(OF_CXXABI_SRC)
 # Source paths in the ELF (assert __FILE__) are recorded relative to the repo.
 PORT_FLAGS := -O3 -ffile-prefix-map=$(abspath $(ROOT))/= -fno-strict-aliasing -fno-tree-loop-distribute-patterns \

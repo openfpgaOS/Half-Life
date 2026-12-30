@@ -74,6 +74,12 @@ static unsigned hlp_skin_attempts,hlp_skin_reject[5];
  * near (under 32) or far (over 4096), too near for the vertex grid. */
 static unsigned hlp_skin_fit[6];
 static cvar_t *hlp_rigpartial_cv; /* gl_pocket_rigpartial: world models split by bones */
+/* gl_pocket_rigfit: how near to the eye a world model may come before the CPU
+ * places it. The camera's 1/256-unit grid moves a vertex by up to 2.25 / z pixels
+ * at 320x240 (the worst of 300 million). 1.6 allows z = 32, where that is 0.07 pixel,
+ * about one step of the rasterizer's own grid of 1/16 pixel; 4 stands for z = 80,
+ * 8 for z = 160, the old limit. */
+static cvar_t *hlp_rigfit_cv;
 #define HLP_SKIN_REJECT(reason) do { hlp_skin_reject[reason]++; return 0; } while(0)
 
 void HLP_GL_StudioRigReset(void)
@@ -148,9 +154,10 @@ static void hlp_rig_pose_packet(const hlp_array_packet *p)
     hlp_skin_fallback_vertices+=p->count;
 }
 /* 1: the GPU can draw the packet, -1: nothing of it is on screen, 0: it needs
- * the CPU (near clipping, or larger than the rasterizer takes). The edge
+ * the CPU (near clipping, or larger than the rasterizer takes). The first edge
  * walker holds 512 pixels of edge height and vertices are Q12.4, so what
- * counts is the packet's own size and place, not a guard band. */
+ * counts is the packet's own size and place, not a guard band. (Cores with the
+ * wide vertex command would take 2,000 pixels; hardly a packet needs that.) */
 static int hlp_rig_packet_class(const hlp_array_packet *p,float z[2])
 {
     unsigned outside=31,front=1,last=256;
@@ -292,7 +299,7 @@ int HLP_GL_StudioRigBegin(const void *owner,const void *skeleton,unsigned frame,
     for(unsigned k=0;k<3;k++){center[k]=(lo[k]+hi[k])*0.5f;extent[k]=(hi[k]-lo[k])*0.5f;}
     int bounds=ofgl_box_bounds(center,extent,range,range+1);
     if(bounds>=0&&(!(bounds&OFGL_BOUNDS_GUARD)||range[0]<32||range[1]>4096||
-        8*fmaxf(fabsf(ofgl_pc_xs),fabsf(ofgl_pc_ys))/(256.0f*range[0])>1.0f/32)){
+        hlp_rigfit_cv->value*fmaxf(fabsf(ofgl_pc_xs),fabsf(ofgl_pc_ys))/(256.0f*range[0])>1.0f/32)){
         /* gl_pocket_rigpartial (default 0): a world model that does not fit
          * as a whole (it reaches behind the eye, out of the guard band, or
          * too close for the 1/256-unit vertex grid) is split by bones as the
@@ -309,8 +316,8 @@ int HLP_GL_StudioRigBegin(const void *owner,const void *skeleton,unsigned frame,
          * the near plane accurate: the vertex grid is 1/256 unit at 4 units
          * from the eye or farther, less than 1/8 pixel. A world bone needs the
          * whole-model precision rule: the grid is under 1/32 pixel from
-         * z = 8 * 32 * max(xs, ys) / 256 on. */
-        const float zmin=ofgl_view_scale==1.0f?fmaxf(32.0f,fmaxf(fabsf(ofgl_pc_xs),fabsf(ofgl_pc_ys))):0.0f;
+         * z = gl_pocket_rigfit * 32 * max(xs, ys) / 256 on. */
+        const float zmin=ofgl_view_scale==1.0f?fmaxf(32.0f,hlp_rigfit_cv->value*0.125f*fmaxf(fabsf(ofgl_pc_xs),fabsf(ofgl_pc_ys))):0.0f;
         range[0]=1e30f;range[1]=0;unsigned gpu=0;
         const float *mv=OFGL_MV;
         for(unsigned j=0;j<hlp_rig_cache[cache].used;j++){

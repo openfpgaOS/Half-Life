@@ -163,7 +163,8 @@ ofq2_clean_once_unindex(uint32_t slot)
  * which re-emits only when the descriptor changed or the state was
  * dirtied — a missed dirty mark = stale sticky state = the GPU retires
  * 0x4B/0x4D as invisible no-op triangles. */
-static ofq2_tri_state_t ofq2_tristate_cur;
+static uint32_t ofq2_tri_sent[HLP_TRI_WORDS] __attribute__((aligned(64))); /* its payload */
+static int ofq2_tri_q29;
 static qboolean ofq2_tristate_valid;
 static qboolean ofq2_tristate_dirty = true;
 
@@ -215,6 +216,14 @@ uint32_t OFQ2_FastUsed(void)
 {
 #ifndef OF_PC
 	return _of_tex_fast_top;
+#else
+	return 0;
+#endif
+}
+uint32_t OFQ2_FastFree(void)
+{
+#ifndef OF_PC
+	return _of_tex_fast_size > _of_tex_fast_top ? _of_tex_fast_size - _of_tex_fast_top : 0;
 #else
 	return 0;
 #endif
@@ -369,7 +378,8 @@ OFQ2_Init(int fb_stride)
 	hlp_lm_state[0]=hlp_lm_state[1]=hlp_lm_state[2]=0;
 	hlp_lm_intent_shift=0;
 	ofq2_tristate_dirty = true;
-	memset(&ofq2_tristate_cur, 0, sizeof(ofq2_tristate_cur));
+	memset(ofq2_tri_sent, 0, sizeof(ofq2_tri_sent));
+	ofq2_tri_q29 = 0;
 	ofq2_objstate_valid = false;
 	memset(&ofq2_objstate_cur, 0, sizeof(ofq2_objstate_cur));
 
@@ -1252,10 +1262,98 @@ OFQ2_DrawParamTri(const ofq2_param_span_list_t *params,
 	return 1;
 }
 
-int
-OF_FASTTEXT OFQ2_SetTriState(const ofq2_tri_state_t *st)
+/* The payload of 0x4A, as of_gpu_set_tri_state builds it. */
+static void
+ofq2_tri_words(uint32_t *w, const ofq2_tri_state_t *st)
 {
-	of_gpu_tri_state_t hw;
+	w[0] = st->fb_base;
+	w[1] = (uint32_t)st->fb_major_step;
+	w[2] = (uint32_t)st->fb_minor_step;
+	w[3] = st->tex_addr;
+	w[4] = st->tex_width;
+	w[5] = ((uint32_t)st->tex_h_mask << 16) | st->tex_w_mask;
+	w[6] = ((uint32_t)st->flags & 0xFFu)
+		| (((uint32_t)st->colormap_id & 0x0Fu) << 8)
+		| ((uint32_t)(st->attr_q29 ? OF_GPU_PARAM_ATTR_PERSP_Q29 : OF_GPU_PARAM_ATTR_PERSP) << 12)
+		| ((uint32_t)OF_GPU_PARAM_AXIS_X << 16)
+		| ((uint32_t)OF_GPU_PARAM_RECORD_U16V16_COUNT16 << 20)
+		| (((uint32_t)st->z_mode & 0x0Fu) << 24)
+		| ((uint32_t)(st->mirror_s & 1u) << 28)
+		| ((uint32_t)(st->mirror_t & 1u) << 29)
+		| ((uint32_t)(st->cd_combine & 1u) << 30)
+		| ((uint32_t)(st->subpix_y & 1u) << 31);
+	w[7] = (uint32_t)st->clamp_min[0];
+	w[8] = (uint32_t)st->clamp_max[0];
+	w[9] = (uint32_t)st->clamp_min[1];
+	w[10] = (uint32_t)st->clamp_max[1];
+	w[11] = st->z_base;
+	w[12] = (uint32_t)st->z_major_step;
+	w[13] = (uint32_t)st->z_minor_step;
+	w[14] = ((uint32_t)(uint16_t)st->clip_x1 << 16) | (uint16_t)st->clip_x0;
+	w[15] = ((uint32_t)(uint16_t)st->clip_y1 << 16) | (uint16_t)st->clip_y0;
+	w[16] = st->const_alpha;
+}
+
+/* Sends a surface state (the payload of 0x4A) unless it is the one in force. */
+OF_FASTTEXT void
+HLP_GPU_SetTriWords(const uint32_t words[HLP_TRI_WORDS])
+{
+	/* The lightmap unit follows the surface state. A state with the port-B
+	 * flag sent during a lit run arms the unit first; it then stays armed
+	 * across lit batches. The first state without the flag is a draw that
+	 * must not be lit: the unit is switched off in front of it. (Outside a
+	 * lit run a flagged state is an alpha-plane draw, which the unit
+	 * ignores.) Draws issued between the two, such as a deferred clear
+	 * inside the batch setup, therefore never see a stale unit. This runs
+	 * before the unchanged-state shortcut: two lit batches can share one
+	 * surface state and still differ in the unit's shift. */
+	if (words[6] & OFQ2_EMIT_COLORMAP)
+	{
+		if (hlp_lm_intent_shift)
+			HLP_GPU_LightmapUnit(hlp_lm_intent_base, hlp_lm_intent_pitch, hlp_lm_intent_shift, 1);
+	}
+	else if (hlp_lm_state[2] & 0x80u)
+		HLP_GPU_LightmapUnit(hlp_lm_state[0], hlp_lm_state[2] & 15u, (hlp_lm_state[2] >> 4) & 7u, 0);
+
+	/* The texture usually changes between batches: look at it first. */
+	if (ofq2_tristate_valid && !ofq2_tristate_dirty && words[3] == ofq2_tri_sent[3])
+	{
+		int i = 0;
+		while (i < HLP_TRI_WORDS && words[i] == ofq2_tri_sent[i]) i++;
+		if (i == HLP_TRI_WORDS)
+		{
+			return;
+		}
+	}
+	_gpu_span_hdr_valid = 0;	/* overwrites the GPU's shared staging */
+	_gpu_cmd_header(GPU_CMD_SET_TRI_STATE, HLP_TRI_WORDS);
+	{
+		uint32_t *w = _gpu_ring_claim();
+		for (int i = 0; i < HLP_TRI_WORDS; i++) w[i] = ofq2_tri_sent[i] = words[i];
+	}
+	_gpu_ring_commit(HLP_TRI_WORDS);
+	ofq2_stat_tristate++;
+	ofq2_tristate_valid = true;
+	ofq2_tristate_dirty = false;
+	ofq2_pending = true;
+}
+
+/* The state in force; 0 when none is. */
+int
+HLP_GPU_GetTriWords(uint32_t words[HLP_TRI_WORDS])
+{
+	if (!ofq2_ready || !ofq2_tristate_valid || ofq2_tristate_dirty)
+	{
+		return 0;
+	}
+	memcpy(words, ofq2_tri_sent, sizeof(ofq2_tri_sent));
+	return 1;
+}
+
+int
+OFQ2_SetTriState(const ofq2_tri_state_t *st)
+{
+	uint32_t words[HLP_TRI_WORDS];
 
 	/* 0x4A serves every sticky-state consumer — 0x4B (VERT_TRI), 0x4D
 	 * (PARAM_TRI_RECS), and the truecolor 0x4E (VERT_TRI_RGB). Accept it
@@ -1278,100 +1376,9 @@ OF_FASTTEXT OFQ2_SetTriState(const ofq2_tri_state_t *st)
 	{
 		return false;
 	}
-
-	/* The lightmap unit follows the surface state. A state with the port-B
-	 * flag sent during a lit run arms the unit first; it then stays armed
-	 * across lit batches. The first state without the flag is a draw that
-	 * must not be lit: the unit is switched off in front of it. (Outside a
-	 * lit run a flagged state is an alpha-plane draw, which the unit
-	 * ignores.) Draws issued between the two, such as a deferred clear
-	 * inside the batch setup, therefore never see a stale unit. This runs
-	 * before the unchanged-state shortcut: two lit batches can share one
-	 * surface state and still differ in the unit's shift. */
-	if ((st->flags & OFQ2_EMIT_COLORMAP) && hlp_lm_intent_shift)
-		HLP_GPU_LightmapUnit(hlp_lm_intent_base, hlp_lm_intent_pitch, hlp_lm_intent_shift, 1);
-	else if ((hlp_lm_state[2] & 0x80u) && !(st->flags & OFQ2_EMIT_COLORMAP))
-		HLP_GPU_LightmapUnit(hlp_lm_state[0], hlp_lm_state[2] & 15u, (hlp_lm_state[2] >> 4) & 7u, 0);
-
-	/* idempotent: skip the GPU re-emit when nothing changed and no
-	 * other command dirtied the sticky state. Field-wise compare (not
-	 * memcmp) so the struct's interior padding can't force a spurious
-	 * per-triangle re-emit regardless of caller zero-init discipline. */
-	if (ofq2_tristate_valid && !ofq2_tristate_dirty &&
-		ofq2_tristate_cur.tex_addr == st->tex_addr && /* usually changes between batches */
-		ofq2_tristate_cur.attr_q29 == st->attr_q29 &&
-		ofq2_tristate_cur.fb_base == st->fb_base &&
-		ofq2_tristate_cur.fb_major_step == st->fb_major_step &&
-		ofq2_tristate_cur.fb_minor_step == st->fb_minor_step &&
-		ofq2_tristate_cur.tex_width == st->tex_width &&
-		ofq2_tristate_cur.tex_w_mask == st->tex_w_mask &&
-		ofq2_tristate_cur.tex_h_mask == st->tex_h_mask &&
-		ofq2_tristate_cur.flags == st->flags &&
-		ofq2_tristate_cur.colormap_id == st->colormap_id &&
-		ofq2_tristate_cur.z_mode == st->z_mode &&
-		ofq2_tristate_cur.clamp_min[0] == st->clamp_min[0] &&
-		ofq2_tristate_cur.clamp_min[1] == st->clamp_min[1] &&
-		ofq2_tristate_cur.clamp_max[0] == st->clamp_max[0] &&
-		ofq2_tristate_cur.clamp_max[1] == st->clamp_max[1] &&
-		ofq2_tristate_cur.z_base == st->z_base &&
-		ofq2_tristate_cur.z_major_step == st->z_major_step &&
-		ofq2_tristate_cur.z_minor_step == st->z_minor_step &&
-		ofq2_tristate_cur.clip_x0 == st->clip_x0 &&
-		ofq2_tristate_cur.clip_x1 == st->clip_x1 &&
-		ofq2_tristate_cur.clip_y0 == st->clip_y0 &&
-		ofq2_tristate_cur.clip_y1 == st->clip_y1 &&
-		ofq2_tristate_cur.mirror_s == st->mirror_s &&
-		ofq2_tristate_cur.mirror_t == st->mirror_t &&
-		ofq2_tristate_cur.const_alpha == st->const_alpha &&
-		ofq2_tristate_cur.cd_combine == st->cd_combine &&
-		ofq2_tristate_cur.subpix_y == st->subpix_y)
-	{
-		return true;
-	}
-
-	/* Zero FIRST, then assign.  of_gpu_tri_state_t grows over time (the
-	 * truecolor extras — mirror_s/_t, const_alpha, cd_combine, subpix_y —
-	 * arrived after this mirror was written) and every one of its bytes is
-	 * live: they become control-word bits 28..31 and payload word 16.  A
-	 * field-by-field build on an uninitialised stack struct therefore ships
-	 * whatever the stack held as a GPU mode.  memset keeps that class of bug
-	 * from ever recurring when the SDK struct grows again. */
-	memset(&hw, 0, sizeof(hw));
-	hw.fb_base = st->fb_base;
-	hw.fb_major_step = st->fb_major_step;
-	hw.fb_minor_step = st->fb_minor_step;
-	hw.tex_addr = st->tex_addr;
-	hw.tex_width = st->tex_width;
-	hw.tex_w_mask = st->tex_w_mask;
-	hw.tex_h_mask = st->tex_h_mask;
-	hw.flags = st->flags;
-	hw.colormap_id = st->colormap_id;
-	hw.z_mode = st->z_mode;
-	hw.clamp_min[0] = st->clamp_min[0];
-	hw.clamp_min[1] = st->clamp_min[1];
-	hw.clamp_max[0] = st->clamp_max[0];
-	hw.clamp_max[1] = st->clamp_max[1];
-	hw.z_base = st->z_base;
-	hw.z_major_step = st->z_major_step;
-	hw.z_minor_step = st->z_minor_step;
-	hw.clip_x0 = st->clip_x0;
-	hw.clip_x1 = st->clip_x1;
-	hw.clip_y0 = st->clip_y0;
-	hw.clip_y1 = st->clip_y1;
-	hw.attr_q29 = st->attr_q29;
-	hw.mirror_s = st->mirror_s;
-	hw.mirror_t = st->mirror_t;
-	hw.const_alpha = st->const_alpha;
-	hw.cd_combine = st->cd_combine;
-	hw.subpix_y = st->subpix_y;
-
-	of_gpu_set_tri_state(&hw);
-
-	ofq2_stat_tristate++;
-	ofq2_tristate_cur = *st;
-	ofq2_tristate_valid = true;
-	ofq2_tristate_dirty = false;
-	ofq2_pending = true;
+	ofq2_tri_words(words, st);
+	ofq2_tri_q29 = st->attr_q29;
+	HLP_GPU_SetTriWords(words);
 	return true;
 }
 
@@ -1383,7 +1390,7 @@ OFQ2_DrawVertTri(const int16_t x[3], const int16_t y[3],
 	ofq2_cmdlog_t *e;
 
 	if (!OFQ2_Supports(OFQ2_CAP_VERT_TRI) || !ofq2_tristate_valid ||
-		ofq2_tristate_dirty || ofq2_tristate_cur.attr_q29)
+		ofq2_tristate_dirty || ofq2_tri_q29)
 	{
 		/* no current sticky state — caller must SetTriState first.
 		 * A Q29-armed state (world 0x4D path) also refuses: the 0x4B
@@ -1394,11 +1401,11 @@ OFQ2_DrawVertTri(const int16_t x[3], const int16_t y[3],
 
 	e = &ofq2_cmdlog[ofq2_cmdlog_next % OFQ2_CMDLOG_N];
 	ofq2_cmdlog_next++;
-	e->fb_base = ofq2_tristate_cur.fb_base;
-	e->z_base = ofq2_tristate_cur.z_base;
-	e->z_mode = ofq2_tristate_cur.z_mode;
+	e->fb_base = ofq2_tri_sent[0];
+	e->z_base = ofq2_tri_sent[11];
+	e->z_mode = (uint8_t)((ofq2_tri_sent[6] >> 24) & 15u);
 	e->attr_mode = OFQ2_PARAM_ATTR_PERSP;
-	e->flags = ofq2_tristate_cur.flags;
+	e->flags = (uint8_t)ofq2_tri_sent[6];
 	e->maxv = 0;
 	e->maxcount = 0;
 	e->nrec = 0xFFFE;	/* marks a HW-derived vertex triangle */
@@ -1734,6 +1741,25 @@ void HLP_GPU_LightmapTag(uint32_t tag)
     _gpu_ring_commit(2u);
     hlp_lm_state[1]=tag;ofq2_pending=true;
 }
+/* The state in force with another texture: its address, width and the masks of
+ * its size. 0: no state is in force. */
+int
+HLP_GPU_SetTriTexture(uint32_t addr, uint32_t width, uint32_t masks)
+{
+	uint32_t *const s = ofq2_tri_sent;
+
+	if (!ofq2_tristate_valid || ofq2_tristate_dirty) return 0;
+	if (s[3] == addr && s[4] == width && s[5] == masks) return 1;
+	s[3] = addr; s[4] = width; s[5] = masks;
+	_gpu_span_hdr_valid = 0;	/* overwrites the GPU's shared staging */
+	_gpu_cmd_header(GPU_CMD_SET_TRI_STATE, HLP_TRI_WORDS);
+	hlp_copy_packet(_gpu_ring_claim(), s, HLP_TRI_WORDS);
+	_gpu_ring_commit(HLP_TRI_WORDS);
+	ofq2_stat_tristate++;
+	ofq2_pending = true;
+	return 1;
+}
+
 int HLP_GPU_DrawWideFansLit(const hlp_wide_fan_t *fans,const uint32_t *adds,unsigned count,unsigned cull)
 {
     if(!OFQ2_Supports(HLP_GPU_CAP_WIDE)||!ofq2_tristate_valid||ofq2_tristate_dirty||
@@ -1946,6 +1972,30 @@ OFQ2_DrawVertTriRGBPacked(const uint32_t words[17])
 	return 1;
 }
 
+int HLP_GPU_BeginTriangles(void)
+{
+	if (!OFQ2_Supports(OFQ2_CAP_VERT_TRI_RGB) || !ofq2_tristate_valid ||
+		ofq2_tristate_dirty)
+		return 0;
+#ifndef OF_PC
+	if (!of_has_feature(OF_HW_GPU_VERT_TRI) || !of_has_feature(OF_HW_GPU_VCOLOR))
+		return 0;
+#endif
+	ofq2_pending = true;
+	return 1;
+}
+uint32_t *HLP_GPU_TriangleClaim(void)
+{
+	_gpu_stream_reserve_words(18u);
+	uint32_t *w = _gpu_ring_claim();
+	w[0] = ((uint32_t)GPU_CMD_DRAW_VERT_TRI_RGB << 24) | 17u;
+	return w + 1;
+}
+void HLP_GPU_TriangleCommit(void)
+{
+	_gpu_ring_commit(18u);
+}
+
 int
 OFQ2_DrawVertTriRGB(const int16_t x[3], const int16_t y[3],
 		const int32_t s[3], const int32_t t[3], const int32_t zi[3],
@@ -2033,15 +2083,17 @@ OFQ2_Blit(uint8_t *dst, int dst_stride, int w, int h,
 }
 
 void
-OFQ2_ClearRect(uint8_t *dst, int stride, int w, int h, uint8_t color)
+OFQ2_ClearRect(uint8_t *dst, int stride, int w, int h, uint32_t color)
 {
+	_Static_assert(OFQ2_CLEAR_GPU_ONLY == OF_GPU_CLEAR_GPU_ONLY, "clear flag");
+
 	if (!ofq2_ready || !dst || w <= 0 || h <= 0)
 	{
 		return;
 	}
 
 	/* clear_rect carries an absolute address — no SET_FB rebind. */
-	of_gpu_clear_rect_strided((uint32_t)(uintptr_t)dst,
+	of_gpu_clear_rect_flags((uint32_t)(uintptr_t)dst,
 		(uint16_t)w, (uint16_t)h, (uint16_t)stride, color);
 	ofq2_tristate_dirty = true;
 	ofq2_pending = true;

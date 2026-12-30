@@ -91,6 +91,8 @@ upstream behavior. This allows comparisons in the same build:
   - `gl_pocket_gpu`, `gl_pocket_lightmaps`, `gl_pocket_litcache`, `gl_pocket_fragment`
   - `gl_pocket_skinning`, `gl_pocket_lod`, `gl_pocket_weapon`, `gl_pocket_watermesh`
   - `gl_pocket_clear`, `r_pocket_occlude`, `r_pocket_debris`, `r_pocket_nearlight`
+  - `gl_pocket_worldlist`, `gl_pocket_clusters` (with `+set`: they are created when the first map is drawn)
+  - `gl_pocket_band` (`0`: polygons are cut at the edge of the picture, as in 0.5.2, instead of leaving a strip around it to the GPU)
 - **Simulation:**
   - `sv_pocket_maxticks` (default 3), `sv_pocket_bigtick`, `sv_pocket_movesplit`, `sv_pocket_plan`
   - `sv_pocket_spread`, `sv_pocket_aimskip`, `cl_pocket_nopredict`, `cl_pocket_idealpitch`
@@ -100,14 +102,17 @@ upstream behavior. This allows comparisons in the same build:
 The default is `sv_fps 0`, one physics step per rendered frame of up to
 `sv_pocket_maxticks` × 40 ms. `sv_fps 25` restores the fixed step.
 
-Five defaults trade a picture change that is hard to see at 320×240 for
+Eight defaults trade a picture change that is hard to see at 320×240 for
 2–11% of a frame in the simulator's scenes. Under 1% of pixels change, mostly
 lighting edges moved by one lightmap texel:
 
 | Default | Effect | Exact value |
 | --- | --- | --- |
 | `gl_pocket_lightmaps 7` | No grazing-angle limit for single-pass lightmaps | `6` |
+| `gl_pocket_lightmaps 7` | Decals drawn after the lighting; coloured ones from a copy of their texture with the wall's light in it | `8`, or `6` |
+| `gl_pocket_lightmaps 7` | Fences, grates and ladders single pass too, drawn with a hard-edged copy of a texture that was stored at another size | `9`, or `6` |
 | `gl_pocket_lmedge 0` | Edge-on faces single pass too | `1` |
+| `gl_pocket_rigfit 1.6` | People and monsters use the GPU's short vertex form from 32 units on, not from 80 | `4` |
 | `gl_pocket_lmwarm 4096` | Lightmap atlas warmed faster after a load | `0` |
 | `gl_pocket_lightlod 2` | Models under about 96 pixels lit every other frame | `0` |
 | `gl_pocket_lodbias 2` | Coarser meshes at mid distance | `1` |
@@ -168,7 +173,8 @@ cache borrows the save/BSP workspace between loads.
 The engine mixes at 44.1 kHz into a stereo stream voice that the hardware
 resamples to 48 kHz, using the exact 147/160 ratio. Compatible sound effects
 and mono speech play on their own hardware mixer voices from the mixer's
-immutable-PCM cache. Unsupported sounds and multi-word sentences stay on the
+immutable-PCM cache, up to 31 of them (`s_pocket_voices`), or 16 on an OS
+without that cache. Unsupported sounds and multi-word sentences stay on the
 CPU mixer. WAV and MP3 are supported; Ogg, network voice and video playback
 are left out. Loading in the background keeps the stream fed through the
 file idle hook.
@@ -176,7 +182,7 @@ file idle hook.
 ## Memory
 
 The application range is `0x10400000..0x13a00000`, 54 MiB. The static image
-takes about 11.5 MiB, which leaves about 42.5 MiB for allocations.
+takes about 11.9 MiB, which leaves about 42.1 MiB for allocations.
 
 The engine, renderer, BSP, game modules, menu and temporary files use separate
 dlmalloc arenas backed by one shared page pool. The pool is mapped once and

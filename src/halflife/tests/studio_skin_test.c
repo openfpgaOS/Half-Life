@@ -63,6 +63,7 @@ static void ofgl_prepare_projection(void){}
 static void ofgl_world_prepare(void){}
 static float test_near=900,test_far=1100;
 static int test_bounds=OFGL_BOUNDS_GUARD;
+static cvar_t rigfit={1.6f};
 static int ofgl_box_bounds(const float *c,const float *e,float *lo,float *hi)
 {(void)c;(void)e;*lo=test_near;*hi=test_far;return test_bounds;}
 static unsigned HLP_GPU_ReadEpoch(void){return epoch;}
@@ -219,6 +220,7 @@ static void check_view_rect(void)
 }
 int main(void)
 {
+    hlp_rigfit_cv=&rigfit;
     ofgl_world_object.matrix[0][0]=ofgl_world_object.matrix[1][1]=ofgl_world_object.matrix[2][2]=1<<22;
     ofgl_world_object.xscale=160;ofgl_world_object.yscale=2560;ofgl_world_object.near_clip=1024;
     hlp_studio_normal_count=64;
@@ -318,6 +320,14 @@ int main(void)
     assert(hlp_pose_matrix_count>matrix_count);
     assert(hlp_studio_skin_packet(&e,&p,lights,64,64,0));retire();
     test_near=16;assert(!HLP_GL_StudioRigBegin(owner,xyz,102,xyz,bones,64,matrices,32,posed));test_near=900;
+    /* gl_pocket_rigfit: the 1/256-unit vertex grid is under 1/32 pixel from
+     * rigfit * 32 * 160 / 256 units on, and nothing nearer than 32 goes. */
+    for(unsigned i=0;i<4;i++){
+        rigfit.value=(const float[]){1,1.6f,4,8}[i];const float from=(const float[]){32,32,80,160}[i];
+        test_near=from-0.5f;assert(!HLP_GL_StudioRigBegin(owner,xyz,102,xyz,bones,64,matrices,32,posed));
+        test_near=from+0.5f;assert(HLP_GL_StudioRigBegin(owner,xyz,102,xyz,bones,64,matrices,32,posed));
+    }
+    rigfit.value=1.6f;test_near=900;
     ofgl_depth_scale=0.3f;assert(!HLP_GL_StudioRigBegin(owner,xyz,102,xyz,bones,64,matrices,32,posed));ofgl_depth_scale=1;
     hlp_light_active=1;assert(!HLP_GL_StudioRigBegin(owner,xyz,102,xyz,bones,64,matrices,32,posed));hlp_light_active=0;
     test_bounds=-1;assert(HLP_GL_StudioRigBegin(owner,xyz,102,xyz,bones,64,matrices,32,posed));

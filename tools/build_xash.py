@@ -14,6 +14,8 @@ import sdk_modules
 import float_math_overlay
 import physics_overlay
 import algorithms_overlay
+import client_work_overlay
+import unused_work_overlay
 import simulation_overlay
 
 HLP_STUDIO_LIGHT_CACHE = r"""    /* Every input of the fast per-normal light loop: colour, ambient, shade,
@@ -130,22 +132,66 @@ static inline qboolean HLP_GlowOffscreen( const cl_entity_t *e )
 		FBitSet( RI.rvp.flags, RF_DRAW_WORLD ) &&
 		GL_FrustumCullSphere( &RI.frustum, e->origin, 1.0f, BIT( FRUSTUM_LEFT )|BIT( FRUSTUM_RIGHT )|BIT( FRUSTUM_BOTTOM )|BIT( FRUSTUM_TOP ));
 }
+/* Farthest first, then by rank; list order decides between equal ones. */
+static inline qboolean HLP_TransBefore( const hlp_trans_key_t *a, const hlp_trans_key_t *b )
+{
+	return a->dist > b->dist || ( a->dist == b->dist && a->rank < b->rank );
+}
+#include "pocket_tent_rest.inc"
 static uint HLP_SortTransEntities( cl_entity_t **list, uint total )
 {
 	static hlp_trans_key_t keys[MAX_VISIBLE_PACKET];
 	static word order[2][MAX_VISIBLE_PACKET];
 	static byte skip[MAX_VISIBLE_PACKET];
 	uint count = 0;
+	/* A culled sprite only matters if it is the last of all: it then leaves
+	 * RI.currententity, RI.currentmodel and tr.blend behind. Of these the
+	 * last one in the order below is kept, and compared with the last of the
+	 * others after the sort. A fight leaves hundreds of blood drops behind
+	 * the player. */
+	hlp_trans_key_t last = { NULL };
+	uint last_at = 0;
+	const uint notes = hlp_noted_list == tr.draw_list && !FBitSet( RI.rvp.flags, RF_DRAW_CUBEMAP ) ? hlp_noted_count : 0;
+	uint note = 0;
+	hlp_noted_count = 0; /* their places are lost with the sort */
 	hlp_trans_skip_count = 0;
 	if( total > MAX_VISIBLE_PACKET ) return total;
 	for( uint i = 0; i < total; i++ )
 	{
-		if( HLP_GlowOffscreen( list[i] )) continue;
-		int rendermode = R_GetEntityRenderMode( list[i] );
-		keys[count].ent = list[i];
-		keys[count].dist = HLP_TransEntityDistance( list[i], rendermode );
-		keys[count].rank = R_RankForRenderMode( rendermode );
-		skip[count] = HLP_TransSkip( list[i] );
+		hlp_trans_key_t *const key = &keys[count];
+		byte culled;
+		if( note < notes && hlp_noted[note].at == i )
+		{
+			/* the same answers without the entity */
+			const hlp_noted_sprite *const q = &hlp_noted[note++];
+			culled = HLP_NotedCulled( q ) ? 1 : 2;
+			key->dist = HLP_NotedDistance( q );
+			key->rank = R_RankForRenderMode( q->rendermode );
+#ifdef HLP_CHECK_WORK
+			if( HLP_GlowOffscreen( list[i] ) || culled != HLP_TransSkip( list[i] ) || q->rendermode != R_GetEntityRenderMode( list[i] ) ||
+				key->dist != HLP_TransEntityDistance( list[i], q->rendermode ))
+				gEngfuncs.Con_Printf( "HLP_CHECK_WORK noted sprite %u differs\n", i );
+#endif
+		}
+		else
+		{
+			if( HLP_GlowOffscreen( list[i] )) continue;
+			culled = HLP_TransSkip( list[i] );
+			int rendermode = R_GetEntityRenderMode( list[i] );
+			key->dist = HLP_TransEntityDistance( list[i], rendermode );
+			key->rank = R_RankForRenderMode( rendermode );
+		}
+		key->ent = list[i];
+		if( culled == 1 )
+		{
+			if( !last.ent || !HLP_TransBefore( key, &last ))
+			{
+				last = *key;
+				last_at = count;
+			}
+			continue;
+		}
+		skip[count] = culled;
 		order[0][count] = count;
 		count++;
 	}
@@ -159,7 +205,7 @@ static uint HLP_SortTransEntities( cl_entity_t **list, uint total )
 			for( uint o = start; o < e; o++ )
 			{
 				const hlp_trans_key_t *ka = &keys[from[a]], *kb = &keys[from[b]];
-				if( b >= e || ( a < m && !( kb->dist > ka->dist || ( kb->dist == ka->dist && kb->rank < ka->rank ))))
+				if( b >= e || ( a < m && !HLP_TransBefore( kb, ka )))
 					to[o] = from[a++];
 				else to[o] = from[b++];
 			}
@@ -170,6 +216,13 @@ static uint HLP_SortTransEntities( cl_entity_t **list, uint total )
 	{
 		list[i] = keys[from[i]].ent;
 		hlp_trans_skip[i] = skip[from[i]];
+	}
+	/* 'last' stood in the list behind the first 'last_at' of the others. */
+	if( last.ent && ( !count || HLP_TransBefore( &keys[from[count - 1]], &last ) ||
+		( from[count - 1] < last_at && !HLP_TransBefore( &last, &keys[from[count - 1]] ))))
+	{
+		list[count] = last.ent;
+		hlp_trans_skip[count++] = 1;
 	}
 	hlp_trans_skip_count = count;
 	hlp_trans_skip_frame = tr.framecount;
@@ -665,6 +718,9 @@ def configure(source, output, renderer="soft"):
 	hlp_texture_persistent = 0;
 	hlp_mip_chain_unobserved = false;
 	if( !hlp_uploaded )"""),
+            # The same test on whole texels (the pictures are word aligned).
+            ("""		if( in[0] == 0 && in[1] == 0 && in[2] == 0 && in[3] == 0 )""",
+             """		if( *(const uint *)in == 0 )"""),
             # Resampled images are per-call scratch. If the pool cannot supply
             # one, upload at half the size (repeatedly) rather than fail.
             ("""			byte *data;
@@ -749,6 +805,26 @@ static qboolean R_RipplesReady( void )
         # is missing) and screenshots are optional (save thumbnails): under
         # memory pressure skip them instead of a fatal allocation error.
         overlay.patch("ref/gl/gl_decals.c", [
+            # Decals drawn after the lighting (pocket_world_chain.inc) use a
+            # copy of their texture with the face's light in it.
+            ("// Build the initial list of vertices from the surface verts into the global array, 'verts'.",
+             '#include "pocket_decal_light.inc"\n\n'
+             "// Build the initial list of vertices from the surface verts into the global array, 'verts'."),
+            ("\tint numVerts;\n\tfloat *v = R_DecalSetupVerts( pDecal, fa, pDecal->texture, &numVerts );\n",
+             "\textern int hlp_late_batch, HLP_GL_DecalShort( unsigned, const void *, int );\n"
+             "\tif( hlp_late_batch && HLP_GL_DecalShort( pDecal - gDecalPool, pDecal->polys,\n"
+             "\t\tpDecal->reserved[2] ? pDecal->reserved[2] : (int)R_GetTexture( pDecal->texture )->texnum ))\n"
+             "\t\treturn;\n"
+             "\tint numVerts;\n\tfloat *v = R_DecalSetupVerts( pDecal, fa, pDecal->texture, &numVerts );\n"),
+            ("\tpoly->next = pdecal->polys;\n",
+             "\textern void HLP_GL_DecalForget( unsigned );\n\tHLP_GL_DecalForget( pdecal - gDecalPool );\n\tpoly->next = pdecal->polys;\n"),
+            ("\tGL_Bind( XASH_TEXTURE0, pDecal->texture );\n",
+             "\tGL_Bind( XASH_TEXTURE0, pDecal->texture );\n"
+             "\tif( hlp_late_batch && pDecal->reserved[2] && glState.currentTextures[XASH_TEXTURE0] != (GLuint)pDecal->reserved[2] )\n"
+             "\t{\n"
+             "\t\tpglBindTexture( GL_TEXTURE_2D, pDecal->reserved[2] );\n"
+             "\t\tglState.currentTextures[XASH_TEXTURE0] = pDecal->reserved[2];\n"
+             "\t}\n"),
             ("""	glpoly2_t *poly = Mem_Calloc( r_temppool, sizeof( glpoly2_t ) + lnumverts * VERTEXSIZE * sizeof( float ));""",
              """	extern void *HLP_MemTryAlloc( poolhandle_t, size_t, qboolean );
 	glpoly2_t *poly = HLP_MemTryAlloc( r_temppool, sizeof( glpoly2_t ) + lnumverts * VERTEXSIZE * sizeof( float ), true );
@@ -956,6 +1032,44 @@ static void R_StudioDrawModelInternalImpl( cl_entity_t *e, int flags )
 				const uint lo = (w1 & 0x00ff00ffu) + (w2 & 0x00ff00ffu) + (w3 & 0x00ff00ffu) + (w4 & 0x00ff00ffu);
 				const uint hi = ((w1 >> 8) & 0x00ff00ffu) + ((w2 >> 8) & 0x00ff00ffu) + ((w3 >> 8) & 0x00ff00ffu) + ((w4 >> 8) & 0x00ff00ffu);
 				out[x] = ((lo >> 2) & 0x00ff00ffu) | (((hi >> 2) & 0x00ff00ffu) << 8);"""),
+            # Both sample rows are often the same source row (always, if the
+            # height stays): then (a+b+a+b)>>2 is (a+b)>>1. And an enlarged
+            # picture repeats whole rows.
+            ("""	else
+	{
+		for( int y = 0; y < outHeight; y++, out += outWidth )
+		{
+			uint *inRow1 = in + inWidth * (int)(((float)y + 0.25f) * inHeight / outHeight);
+			uint *inRow2 = in + inWidth * (int)(((float)y + 0.75f) * inHeight / outHeight);
+
+			for( int x = 0; x < outWidth; x++ )""",
+             """	else
+	{
+		const uint *hlp_same = NULL;	// source row of the output row before, if it had only one
+		for( int y = 0; y < outHeight; y++, out += outWidth )
+		{
+			uint *inRow1 = in + inWidth * (int)(((float)y + 0.25f) * inHeight / outHeight);
+			uint *inRow2 = in + inWidth * (int)(((float)y + 0.75f) * inHeight / outHeight);
+
+			if( inRow1 == inRow2 )
+			{
+				if( inRow1 == hlp_same )
+				{
+					memcpy( out, out - outWidth, (size_t)outWidth * 4 );
+					continue;
+				}
+				hlp_same = inRow1;
+				for( int x = 0; x < outWidth; x++ )
+				{
+					const uint a = *(const uint *)((const byte *)inRow1 + p1[x]);
+					const uint b = *(const uint *)((const byte *)inRow1 + p2[x]);
+					out[x] = ( a & b ) + ((( a ^ b ) >> 1 ) & 0x7f7f7f7fu );
+				}
+				continue;
+			}
+			hlp_same = NULL;
+
+			for( int x = 0; x < outWidth; x++ )"""),
             # The static scaled image was Mem_Realloc'd up to the largest
             # resample seen (256 KiB for 256x256) and never freed, and a failed
             # realloc was fatal. Allocate per call (the caller releases it) and
@@ -1243,11 +1357,22 @@ static void DrawGLPolyChainImpl( glpoly2_t *p, float soffset, float toffset, msu
              "\t\t\tHLP_BlendLightmapChain( gl_lms.lightmap_surfaces[i] );"),
             ("\t\tfor( ; s != NULL; s = s->texturechain )\n\t\t\tR_RenderBrushPoly( s, CULL_VISIBLE );",
              "\t\tHLP_RenderChain( s, CULL_VISIBLE );"),
+            # Decals drawn after the lighting ("Late decals" there).
+            ("\t\t// batch decals to draw later\n",
+             "\t\tif( fa->pdecals && HLP_DecalsLate( fa ))\n\t\t{\n\t\t\thlp_late.faces[hlp_late.n++] = fa;\n\t\t\treturn;\n\t\t}\n"
+             "\t\t// batch decals to draw later\n"),
+            ("\t\tDrawDecalsBatch();\n\t\tGL_ResetFogColor();\n\t\tR_BlendLightmaps();\n",
+             "\t\tDrawDecalsBatch();\n\t\tGL_ResetFogColor();\n\t\tR_BlendLightmaps();\n\t\tHLP_DrawLateDecals();\n"),
+            ("\tDrawDecalsBatch();\n\n\tGL_ResetFogColor();\n\tR_BlendLightmaps();\n",
+             "\tDrawDecalsBatch();\n\n\tGL_ResetFogColor();\n\tR_BlendLightmaps();\n\tHLP_DrawLateDecals();\n"),
             # Brush entities' sorted surfaces take the same per-face path.
             ("    HLP_GL_WorldBatch(1);\n\tfor( int i = 0; i < num_sorted; i++ )",
-             "    HLP_GL_WorldBatch(1);\n    const int hlp_fast = !HLP_GL_LitCacheActive();\n\tfor( int i = 0; i < num_sorted; i++ )"),
+             "    HLP_GL_WorldBatch(1);\n    hlp_model_run hlp_run = { .fast = !HLP_GL_LitCacheActive(), .detail = r_detailtextures.value != 0.0f };\n\tfor( int i = 0; i < num_sorted; i++ )"),
             ("\t\t\tR_RenderBrushPoly( gpGlobals->draw_surfaces[i].surf, gpGlobals->draw_surfaces[i].cull );",
-             "\t\t\tHLP_RenderSurface( gpGlobals->draw_surfaces[i].surf, gpGlobals->draw_surfaces[i].cull, hlp_fast );"),
+             "\t\t{\n\t\t\tif( allow_vbo ) hlp_run.bound = NULL;\n"
+             "\t\t\tHLP_RenderModelSurface( gpGlobals->draw_surfaces[i].surf, gpGlobals->draw_surfaces[i].cull, &hlp_run );\n\t\t}"),
+            # New luxels: the face is not as it was (pocket_gl_quick.inc).
+            ("\t\tR_UpdateSurfaceCachedLight( fa );\n", "\t\tR_UpdateSurfaceCachedLight( fa );\n\t\tHLP_GL_QuickDrop( fa );\n"),
             ("\tfor( int i = 0; i < num_sorted; i++ )\n\t{\n\t\tif( !allow_vbo",
              "\tif( HLP_MovingLights( ))\n\t\tfor( int i = 0; i < num_sorted; i++ )\n\t\t\tif( gpGlobals->draw_surfaces[i].surf->dlightframe == tr.framecount ) HLP_LightInPlace( gpGlobals->draw_surfaces[i].surf );\n\tfor( int i = 0; i < num_sorted; i++ )\n\t{\n\t\tif( !allow_vbo"),
             # Pocket trade-off (r_pocket_occlude): brush entities behind world walls.
@@ -1312,6 +1437,10 @@ static void DrawGLPolyChainImpl( glpoly2_t *p, float soffset, float toffset, msu
              HLP_TRANS_SORT + "static int R_TransEntityCompare( const void *a, const void *b )\n{"),
             ("\t\tqsort( tr.draw_list->trans_entities, tr.draw_list->num_trans_entities, sizeof( cl_entity_t* ), R_TransEntityCompare );",
              "\t\ttr.draw_list->num_trans_entities = HLP_SortTransEntities( tr.draw_list->trans_entities, tr.draw_list->num_trans_entities );"),
+            ("\ttr.draw_list->num_trans_entities = 0;\n", "\ttr.draw_list->num_trans_entities = 0;\n\tHLP_NoteClear();\n"),
+            ("\t\ttr.draw_list->trans_entities[tr.draw_list->num_trans_entities] = clent;\n",
+             "\t\ttr.draw_list->trans_entities[tr.draw_list->num_trans_entities] = clent;\n"
+             "\t\tif( type == ET_TEMPENTITY ) HLP_NoteTent( clent, tr.draw_list->num_trans_entities );\n"),
             # Only the pulse, strobe and flicker effects use the entity index.
             # Reading it first cost a cache miss for every translucent entity.
             ("\tint blend = 0;\n\tfloat offset = ((int)e->index ) * 363.0f; // Use ent index to de-sync these fx\n",
@@ -1409,6 +1538,60 @@ static void DrawGLPolyChainImpl( glpoly2_t *p, float soffset, float toffset, msu
 \t\tHLP_PoseMemoStore( hlp_entry, hlp_key, mod_studiohdr->numbones );
 \t}
 ''',1)
+    # Hitbox hulls: built in the memory of the cache, from the bones they need
+    # (pocket_studio_hulls.inc).
+    for before,after in (
+        ('\tuint    current_plane;\n','\tuint    trig_mode;\n'),
+        ('static hull_t\t\t\tcache_hull[MAXSTUDIOBONES];\nstatic hull_t\t\t\tstudio_hull[MAXSTUDIOBONES];\n',
+         '#define HLP_HULL_BOXES\t\t256\nstatic hull_t\t\t\tcache_hull[HLP_HULL_BOXES];\nstatic hull_t\t\t\t*studio_hull = cache_hull;\n'),
+        ('static uint\t\t\tstudio_hull_hitgroup[MAXSTUDIOBONES];\nstatic uint\t\t\tcache_hull_hitgroup[MAXSTUDIOBONES];\n',
+         'static uint\t\t\tcache_hull_hitgroup[HLP_HULL_BOXES];\nstatic uint\t\t\t*studio_hull_hitgroup = cache_hull_hitgroup;\n'),
+        ('static mplane_t\t\t\tstudio_planes[MAXSTUDIOBONES * 6];\nstatic mplane_t\t\t\tcache_planes[MAXSTUDIOBONES * 6];\n',
+         'static mplane_t\t\t\tcache_planes[HLP_HULL_BOXES * 6];\nstatic mplane_t\t\t\t*studio_planes = cache_planes;\n'),
+        ('static int\t\t\tcache_current_plane;\n','#include "pocket_studio_hulls.inc"\n'),
+        ('\tif( studio_hull[0].planes != NULL )\n','\tif( cache_hull[0].planes != NULL )\n'),
+        ('''\tfor( int i = 0; i < MAXSTUDIOBONES; i++ )
+\t{
+\t\tstudio_hull[i].clipnodes16 = (mclipnode16_t *)box_clipnodes16;
+\t\tstudio_hull[i].planes = &studio_planes[i*6];
+\t\tstudio_hull[i].firstclipnode = 0;
+\t\tstudio_hull[i].lastclipnode = 5;
+''','''\tfor( int i = 0; i < HLP_HULL_BOXES; i++ )
+\t{
+\t\tcache_hull[i].clipnodes16 = (mclipnode16_t *)box_clipnodes16;
+\t\tcache_hull[i].planes = &cache_planes[i*6];
+\t\tcache_hull[i].firstclipnode = 0;
+\t\tcache_hull[i].lastclipnode = 5;
+'''),
+        ('\tcache_current_hull = cache_current_plane = 0;\n','\tcache_current_hull = 0;\n'),
+        ('\tif( numhitboxes + cache_current_hull >= MAXSTUDIOBONES )\n\t\tMod_ClearStudioCache();\n\n',''),
+        ('\tpCache->current_plane = cache_current_plane;\n','\tpCache->trig_mode = hlp_trig_visual_math;\n'),
+        ('''\tmemcpy( &cache_hull[cache_current_hull], hull, numhitboxes * sizeof( hull_t ));
+\tmemcpy( &cache_planes[cache_current_plane], studio_planes, numhitboxes * sizeof( mplane_t ) * 6 );
+\tmemcpy( &cache_hull_hitgroup[cache_current_hull], studio_hull_hitgroup, numhitboxes * sizeof( uint ));
+
+''',''),
+        ('\tcache_current_plane += numhitboxes * 6;\n',''),
+        ('model_t *model, hull_t *hull, int numhitboxes )\n','model_t *model, int numhitboxes )\n'),
+        ('\t\tif( pCached->sequence != sequence )\n\t\t\tcontinue;\n',
+         '\t\tif( pCached->sequence != sequence || pCached->trig_mode != hlp_trig_visual_math )\n\t\t\tcontinue;\n'),
+        ('''\t\t\tmemcpy( studio_planes, &cache_planes[bonecache->current_plane], bonecache->numhitboxes * sizeof( mplane_t ) * 6 );
+\t\t\tmemcpy( studio_hull_hitgroup, &cache_hull_hitgroup[bonecache->current_hull], bonecache->numhitboxes * sizeof( uint ));
+\t\t\tmemcpy( studio_hull, &cache_hull[bonecache->current_hull], bonecache->numhitboxes * sizeof( hull_t ));
+
+''','\t\t\tHLP_UseStudioHulls( bonecache->current_hull );\n'),
+        ('\tmstudiobbox_t *phitbox = (mstudiobbox_t *)((byte *)mod_studiohdr + mod_studiohdr->hitboxindex);\n\n\tif( SV_IsValidEdict( pEdict )',
+         '\tmstudiobbox_t *phitbox = (mstudiobbox_t *)((byte *)mod_studiohdr + mod_studiohdr->hitboxindex);\n\tHLP_PlaceStudioHulls( mod_studiohdr->numhitboxes );\n#ifdef HLP_CHECK_WORK\n\tHLP_CheckHitboxBones( model, frame, sequence, angles2, origin, pcontroller, pblending );\n#endif\n\n\tif( SV_IsValidEdict( pEdict )'),
+        ('pcontroller, pblending, model, studio_hull, *numhitboxes );\n','pcontroller, pblending, model, *numhitboxes );\n'),
+        ('''\t\tnumbones = mod_studiohdr->numbones;
+\t\tfor( i = 0; i < mod_studiohdr->numbones; i++ )
+\t\t\tboneused[(numbones - i) - 1] = i;
+''','\t\tnumbones = HLP_HitboxBones( boneused, pbones ); // only Mod_HullForStudio asks for all bones\n'),
+        ('\t\tR_StudioSlerpBones( mod_studiohdr->numbones, q, pos, q2, pos2, s );\n','\t\tHLP_SlerpUsedBones( boneused, numbones, q, pos, q2, pos2, s );\n'),
+        ('\t\t\tR_StudioSlerpBones( mod_studiohdr->numbones, q3, pos3, q4, pos4, s );\n','\t\t\tHLP_SlerpUsedBones( boneused, numbones, q3, pos3, q4, pos4, s );\n'),
+        ('\t\t\tR_StudioSlerpBones( mod_studiohdr->numbones, q, pos, q3, pos3, s );\n','\t\t\tHLP_SlerpUsedBones( boneused, numbones, q, pos, q3, pos3, s );\n')):
+        if studio.count(before)!=1:raise ValueError("Review hitbox hulls: "+before)
+        studio=studio.replace(before,after)
     # The two planes of a hitbox axis share their normal, its bone-origin dot
     # product and its |normal|.size term: build them together with the same
     # expressions (same rounding and contraction), in the same order.
@@ -2033,38 +2216,22 @@ pmtrace_t HLP_VisTraceCached( playermove_t *pmove, vec3_t start, vec3_t end, int
         ("\tif( cl_tempents )\n\t\tMem_Free( cl_tempents );\n\tcl_tempents = NULL;\n",
          "\tif( hlp_tempent_block )\n\t\tMem_Free( hlp_tempent_block );\n\thlp_tempent_block = NULL;\n\tcl_tempents = NULL;\n"),
         ("-(pTemp - cl_tempents)", "-(int)(((byte *)pTemp - (byte *)cl_tempents ) / HLP_TENT_STRIDE )"),
-        # A temporary entity at rest has the same visibility answer as long as
-        # the visible set is the same: keep both in its unused visframe.
+        # Flying ones ask the visible set from a node near them
+        # (pocket_tent_vis.inc), those at rest are handled in runs by the
+        # renderer (renderer/pocket_tent_rest.inc), called by HUD_TempEntUpdate.
         ("static int CL_TempEntAddEntity( cl_entity_t *pEntity )\n{\n\tvec3_t mins, maxs;\n",
-         """static uint hlp_vis_stamp; // nonzero, even: the current visible set
-static void HLP_TempEntVisible( void )
-{
-	const byte *vis = ref.dllFuncs.Mod_GetCurrentVis();
-	uint hash = 2166136261u;
-
-	hlp_vis_stamp = 0;
-	if( !vis || !cl.worldmodel ) return;
-	const int bytes = ( cl.worldmodel->numleafs + 7 ) / 8;
-	int i = 0;
-	if( !((uintptr_t)vis & 3 ))
-		for( ; i + 4 <= bytes; i += 4 )
-			hash = ( hash ^ *(const uint *)( vis + i )) * 16777619u, hash ^= hash >> 15;
-	for( ; i < bytes; i++ )
-		hash = ( hash ^ vis[i] ) * 16777619u;
-	hlp_vis_stamp = ( hash & ~1u ) ? ( hash & ~1u ) : 2u;
-}
-static int HLP_TempEntInPVS( cl_entity_t *e, float *mins, float *maxs )
-{
-	if( hlp_vis_stamp && ((uint)e->visframe & ~1u ) == hlp_vis_stamp && VectorCompare( e->origin, e->curstate.origin ))
-		return e->visframe & 1;
-	int visible = TriBoxInPVS( mins, maxs ) != 0;
-	VectorCopy( e->origin, e->curstate.origin );
-	e->visframe = hlp_vis_stamp ? (int)( hlp_vis_stamp | visible ) : 0;
-	return visible;
-}
+         ("""int hlp_renderer_HLP_RestBegin( void );
+TEMPENTITY *hlp_renderer_HLP_RestRun( TEMPENTITY *t, float now, TEMPENTITY **prev );
+void hlp_renderer_HLP_RestMake( TEMPENTITY *t );
+int HLP_TentRestBegin( void ) { return hlp_renderer_HLP_RestBegin(); }
+TEMPENTITY *HLP_TentRestRun( TEMPENTITY *t, float now, TEMPENTITY **prev ) { return hlp_renderer_HLP_RestRun( t, now, prev ); }
+void HLP_TentRestMake( TEMPENTITY *t ) { hlp_renderer_HLP_RestMake( t ); }
+""" if renderer == "gpu" else """int HLP_TentRestBegin( void ) { return 0; }
+TEMPENTITY *HLP_TentRestRun( TEMPENTITY *t, float now, TEMPENTITY **prev ) { return t; }
+void HLP_TentRestMake( TEMPENTITY *t ) { }
+""") + """int HLP_TentInPVS( const float *origin, const float *mins, const float *maxs, const byte *visbits );
 static int CL_TempEntAddEntity( cl_entity_t *pEntity )\n{\n\tvec3_t mins, maxs;\n"""),
-        ("\tif( TriBoxInPVS( mins, maxs ))", "\tif( HLP_TempEntInPVS( pEntity, mins, maxs ))"),
-        ("\tfloat\tgravity = clgame.movevars.gravity;\n", "\tfloat\tgravity = clgame.movevars.gravity;\n\n\tif( cl_active_tents ) HLP_TempEntVisible();\n"),
+        ("\tif( TriBoxInPVS( mins, maxs ))", "\tif( HLP_TentInPVS( pEntity->origin, mins, maxs, ref.dllFuncs.Mod_GetCurrentVis( )))"),
         ("void GAME_EXPORT CL_FireCustomDecal( int textureIndex, int entityIndex, int modelIndex, float *pos, int flags, float scale )\n{\n",
          '#include "pocket_deferred_decal.inc"\nvoid GAME_EXPORT CL_FireCustomDecal( int textureIndex, int entityIndex, int modelIndex, float *pos, int flags, float scale )\n{\n'
          "\tif(( textureIndex & HLP_DECAL_PENDING ) && !( textureIndex = hlp_decal_queue( textureIndex, entityIndex, modelIndex, pos, flags, scale )))\n\t\treturn;\n"),
@@ -2197,7 +2364,7 @@ static void S_UpdateChannelsImpl( void )
         # the frame's draws up to the point where CL_DrawHUD draws the fade
         # quad are tinted instead, and the quad is left out. Cores without the
         # shader, or gl_pocket_shader 0, draw the quad as before.
-        ("static void CL_DrawScreenFade( void )\n{\n\tscreenfade_t\t*sf = &clgame.fade;\n\tint alpha = V_FadeAlpha( sf );\n\n\tif( !alpha )\n\t\treturn;\n",
+        *([("static void CL_DrawScreenFade( void )\n{\n\tscreenfade_t\t*sf = &clgame.fade;\n\tint alpha = V_FadeAlpha( sf );\n\n\tif( !alpha )\n\t\treturn;\n",
          "extern int hlp_renderer_HLP_GL_ScreenFadeBegin( int alpha, int r, int g, int b, int flags );\n"
          "extern int hlp_renderer_HLP_GL_ScreenFadeEnd( int alpha, int r, int g, int b, int flags );\n"
          "/* Called once a frame right after R_BeginFrame: the fade this frame's\n"
@@ -2213,11 +2380,12 @@ static void S_UpdateChannelsImpl( void )
          "static void CL_DrawScreenFade( void )\n{\n\tscreenfade_t\t*sf = &clgame.fade;\n\tint alpha = V_FadeAlpha( sf );\n\n"
          "\t/* 1: the draws before this point were tinted with exactly this fade */\n"
          "\tif( hlp_renderer_HLP_GL_ScreenFadeEnd( alpha, sf->fader, sf->fadeg, sf->fadeb, sf->fadeFlags ))\n\t\treturn;\n"
-         "\tif( !alpha )\n\t\treturn;\n")])
-    overlay.patch("engine/client/cl_view.c", [
-        ("\tref.dllFuncs.R_BeginFrame( !cl.paused && ( cls.state == ca_active ));\n",
-         "\tref.dllFuncs.R_BeginFrame( !cl.paused && ( cls.state == ca_active ));\n"
-         "\t{ extern void HLP_ScreenFadeBegin( void ); HLP_ScreenFadeBegin(); } /* dll_int/cl_game.c */\n")])
+         "\tif( !alpha )\n\t\treturn;\n")] if renderer == "gpu" else [])])
+    if renderer == "gpu":
+        overlay.patch("engine/client/cl_view.c", [
+            ("\tref.dllFuncs.R_BeginFrame( !cl.paused && ( cls.state == ca_active ));\n",
+             "\tref.dllFuncs.R_BeginFrame( !cl.paused && ( cls.state == ca_active ));\n"
+             "\t{ extern void HLP_ScreenFadeBegin( void ); HLP_ScreenFadeBegin(); } /* dll_int/cl_game.c */\n")])
     overlay.patch("engine/client/cl_scrn.c", [
         # Set before the first redraw of a load: the client is still
         # disconnected then, and the console must not cover the screen.
@@ -2240,7 +2408,55 @@ static void S_UpdateChannelsImpl( void )
 
 \tif( !SV_SpawnServer( level, startspot, background ))"""),
         ("\t\t// finish saving gamestate\n\t\tSaveFinish( pSaveData );\n\n", "")])
+    # Four bytes per step with three more tables, made at the first use.
+    overlay.patch("public/crclib.c", [
+        ("""void GAME_EXPORT CRC32_ProcessBuffer( uint32_t *pulCRC, const void *pBuffer, int nBuffer )
+{
+	uint32_t ulCrc = *pulCRC;
+	byte *pb = (byte *)pBuffer;
+""", """void GAME_EXPORT CRC32_ProcessBuffer( uint32_t *pulCRC, const void *pBuffer, int nBuffer )
+{
+	uint32_t ulCrc = *pulCRC;
+	byte *pb = (byte *)pBuffer;
+
+	if( nBuffer >= 256 )
+	{
+		static uint32_t wide[3][NUM_BYTES];
+		if( !wide[0][1] )
+		{
+			for( int i = 0; i < NUM_BYTES; i++ )
+			{
+				wide[0][i] = crc32table[(byte)crc32table[i]] ^ ( crc32table[i] >> 8 );
+				wide[1][i] = crc32table[(byte)wide[0][i]] ^ ( wide[0][i] >> 8 );
+				wide[2][i] = crc32table[(byte)wide[1][i]] ^ ( wide[1][i] >> 8 );
+			}
+		}
+		for( ; (uintptr_t)pb & 3; nBuffer-- )
+			ulCrc = crc32table[((byte)ulCrc ^ *pb++)] ^ ( ulCrc >> 8 );
+		for( ; nBuffer >= 4; nBuffer -= 4, pb += 4 )
+		{
+			ulCrc ^= LittleLong( *(const uint32_t *)pb );
+			ulCrc = wide[2][ulCrc & 255] ^ wide[1][( ulCrc >> 8 ) & 255] ^ wide[0][( ulCrc >> 16 ) & 255] ^ crc32table[ulCrc >> 24];
+		}
+	}
+""")])
     overlay.patch("engine/common/mod_bmodel.c", [
+        # The double precision sums of the surface extents, in software on this
+        # CPU: pocket_exact_dot.inc gives the same float from 64-bit integers.
+        ("""static float Mod_PointVecsProduct( const float *point, const float *vecs )
+{
+""", """#include "pocket_exact_dot.inc"
+static float Mod_PointVecsProduct( const float *point, const float *vecs )
+{
+	float exact;
+	if( HLP_ExactPlaneDot( point, vecs, &exact )) return exact;
+
+"""),
+        ("""		bmins[i] = floor( mins[i] / sample_size );
+		bmaxs[i] = ceil( maxs[i] / sample_size );
+""", """		bmins[i] = floorf( mins[i] / sample_size );
+		bmaxs[i] = ceilf( maxs[i] / sample_size );
+"""),
         # Mod_BoxVisible: same leaves in the same order and the same
         # MAX_BOX_LEAFS cap as Mod_BoxLeafnums, but stop at the first listed
         # leaf whose cluster is visible (the original then returns true).
@@ -2300,6 +2516,16 @@ static qboolean HLP_BoxVisible_r( hlp_boxvis_t *bv, mnode_t *node )
 Mod_BoxLeafnums
 ==================
 */"""),
+        ("""/*
+=============
+Mod_BoxVisible
+""", """#include "pocket_tent_vis.inc"
+
+/*
+=============
+Mod_BoxVisible
+"""),
+        ("\tif( world.loading ) worldmodel = mod;", "\tif( world.loading )\n\t{\n\t\tworldmodel = mod;\n\t\tHLP_VisCellsReset();\n\t}"),
         # Lightmap-space extents are only read for TEX_WORLD_LUXELS faces; the
         # dot products have no side effects, so skip them (soft-double) otherwise.
         ("""		for( int j = 0; j < 2; j++ )
@@ -2906,7 +3132,7 @@ void CMenuMain::Draw()
     definitions = {
         "_GNU_SOURCE": "1", "XASH_VIDEO": "8", "XASH_SOUND": "8", "XASH_INPUT": "8",
         "XASH_STATIC_LIBS": "1", "XASH_CRASHHANDLER": "0", "XASH_MBEDTLS": "0",
-        "XASH_LOW_MEMORY": "1", "HLP_SNAPSHOT_ENTITIES": "96", "XASH_NO_TOUCH": "1", "XASH_TIMER": "2",
+        "XASH_LOW_MEMORY": "1", "HLP_SNAPSHOT_ENTITIES": "96", "HLP_LOCAL_WEAPONS": "32", "XASH_NO_TOUCH": "1", "XASH_TIMER": "2",
         "XASH_MINIZ": "1", "MINIZ_NO_ARCHIVE_APIS": "1", "HAVE_DIRENT_D_TYPE": "1",
         "DEFAULT_MODE_WIDTH": "320", "DEFAULT_MODE_HEIGHT": "240",
         "DEFAULT_ACCELERATED_RENDERER": '"soft"', "DEFAULT_ALLOWCONSOLE": "1",
@@ -2916,6 +3142,9 @@ void CMenuMain::Draw()
         "XASH_BUILD_COMMIT": json.dumps(commit), "XASH_BUILD_BRANCH": '"pocket"',
         "XASH_BUILD_COMMIT_DATE": json.dumps(date), "XASH_REF_SOFT_ENABLED": "1",
     }
+    for check in ("HLP_CHECK_STATES", "HLP_CHECK_WORK"):
+        if os.environ.get(check):
+            definitions[check] = "1"
     if renderer == "gpu":
         definitions.update(DEFAULT_ACCELERATED_RENDERER='"gl"',
                            XASH_REF_SOFT_ENABLED="0", XASH_REF_GL_ENABLED="1", HLP_GPU_RENDERER="1")
@@ -2967,15 +3196,18 @@ void CMenuMain::Draw()
     # bytes mean every field, custom-encoder activation and time-window
     # field compares equal, so the packet is the same. sv_pocket_deltaskip 0
     # compares every entity as upstream.
-    # Experiment (gl_pocket_farclip, default 0 = unchanged): clamp the far clip.
-    overlay.amend("ref/gl/gl_rmain.c", [
-        ("\tif( WORLDMODEL && FBitSet( RI.rvp.flags, RF_DRAW_WORLD ))\n\t\treturn gp_movevars->zmax * 1.73f;",
-         "\tif( WORLDMODEL && FBitSet( RI.rvp.flags, RF_DRAW_WORLD ))\n\t{\n\t\textern float HLP_GL_FarClip( float );\n\t\treturn HLP_GL_FarClip( gp_movevars->zmax * 1.73f );\n\t}")])
+    if renderer == "gpu":
+        # Experiment (gl_pocket_farclip, default 0 = unchanged): clamp the far clip.
+        overlay.amend("ref/gl/gl_rmain.c", [
+            ("\tif( WORLDMODEL && FBitSet( RI.rvp.flags, RF_DRAW_WORLD ))\n\t\treturn gp_movevars->zmax * 1.73f;",
+             "\tif( WORLDMODEL && FBitSet( RI.rvp.flags, RF_DRAW_WORLD ))\n\t{\n\t\textern float HLP_GL_FarClip( float );\n\t\treturn HLP_GL_FarClip( gp_movevars->zmax * 1.73f );\n\t}")])
     overlay.amend("engine/server/sv_frame.c", [
         ("\t\t\tMSG_WriteDeltaEntity( oldent, newent, msg, false, player, sv.time, 0 );\n\t\t\toldindex++;",
          "\t\t\tif( !sv_pocket_deltaskip.value || memcmp( oldent, newent, sizeof( *newent )))\n"
          "\t\t\t\tMSG_WriteDeltaEntity( oldent, newent, msg, false, player, sv.time, 0 );\n\t\t\toldindex++;"),
         ('#include "server.h"', '#include "server.h"\nCVAR_DEFINE_AUTO( sv_pocket_deltaskip, "1", 0, "skip the delta compare of entities whose state is unchanged" );')])
+    client_work_overlay.apply(overlay)
+    unused_work_overlay.apply(overlay)
     if os.environ.get("HLP_DIAG_ENTS"):
         overlay.amend("engine/server/sv_frame.c", [("\tnewent = NULL;\n\toldent = NULL;\n\tnewindex = 0;",
             '    {static int hlp_max;if(to->num_entities>hlp_max){hlp_max=to->num_entities;Con_Printf("HLP_ENTS %d\\n",hlp_max);}}\n\tnewent = NULL;\n\toldent = NULL;\n\tnewindex = 0;')])
@@ -2993,16 +3225,17 @@ void CMenuMain::Draw()
          "\tDirectoryCopy( hlPath, pFile );\n\tSaveFinish( pSaveData );\n\tFS_Close( pFile );\n    HLP_SaveEnd();\n")])
     # The picture of a save is half the screen, averaged, instead of 267x200
     # through the general resampler: 100 ms and two thirds of its size.
-    overlay.amend("ref/gl/gl_backend.c", [
-        ("\tswitch( shot_type )\n\t{\n\tcase VID_SCREENSHOT:\n\t\tbreak;",
-         "    if( shot_type == VID_MINISHOT && !( r_shot->width & 1 ) && !( r_shot->height & 1 ) && r_shot->width <= 640 )\n    {\n"
-         "        const int w=r_shot->width;const byte *in=r_shot->buffer;byte *out=r_shot->buffer;\n"
-         "        for(int y=0;y<r_shot->height;y+=2,in+=w*4)\n"
-         "            for(int x=0;x<w;x+=2,in+=8,out+=4)\n"
-         "                for(int k=0;k<4;k++)out[k]=(in[k]+in[k+4]+in[k+w*4]+in[k+w*4+4]+2)>>2;\n"
-         "        r_shot->width/=2;r_shot->height/=2;r_shot->size/=4;\n"
-         "        shot_type=VID_SCREENSHOT;\n    }\n"
-         "\tswitch( shot_type )\n\t{\n\tcase VID_SCREENSHOT:\n\t\tbreak;")])
+    if renderer == "gpu":
+        overlay.amend("ref/gl/gl_backend.c", [
+            ("\tswitch( shot_type )\n\t{\n\tcase VID_SCREENSHOT:\n\t\tbreak;",
+             "    if( shot_type == VID_MINISHOT && !( r_shot->width & 1 ) && !( r_shot->height & 1 ) && r_shot->width <= 640 )\n    {\n"
+             "        const int w=r_shot->width;const byte *in=r_shot->buffer;byte *out=r_shot->buffer;\n"
+             "        for(int y=0;y<r_shot->height;y+=2,in+=w*4)\n"
+             "            for(int x=0;x<w;x+=2,in+=8,out+=4)\n"
+             "                for(int k=0;k<4;k++)out[k]=(in[k]+in[k+4]+in[k+w*4]+in[k+w*4+4]+2)>>2;\n"
+             "        r_shot->width/=2;r_shot->height/=2;r_shot->size/=4;\n"
+             "        shot_type=VID_SCREENSHOT;\n    }\n"
+             "\tswitch( shot_type )\n\t{\n\tcase VID_SCREENSHOT:\n\t\tbreak;")])
     overlay.amend("engine/server/sv_game.c", [
         ("\tpchain = SV_EdictNum( 0 );\n\n\tfor( int i = 1; i < svgame.numEntities; i++ )",
          "\tpchain = SV_EdictNum( 0 );\n    const byte *const hlp_pvs=Mod_GetPVSForPoint(viewpoint);\n\n\tfor( int i = 1; i < svgame.numEntities; i++ )"),
@@ -3017,7 +3250,17 @@ void CMenuMain::Draw()
         ("static void FS_Search_PAK( searchpath_t *search, stringlist_t *list, const char *pattern, int caseinsensitive )\n{\n",
          "static void FS_Search_PAK( searchpath_t *search, stringlist_t *list, const char *pattern, int caseinsensitive )\n{\n"
          "    /* Saves are never in an archive; their list is read five times per save. */\n"
-         "    if(!Q_strnicmp(pattern,\"save/\",5))return;\n")])
+         "    if(!Q_strnicmp(pattern,\"save/\",5))return;\n"),
+        ("\t\tQ_strncpy( temp, search->pack->files[i].name, sizeof( temp ));\n\t\twhile( temp[0] )\n\t\t{\n"
+         "\t\t\tconst char *slash, *backslash, *colon, *separator;\n\n",
+         "\t\tQ_strncpy( temp, search->pack->files[i].name, sizeof( temp ));\n"
+         "\t\tchar *hlp_end = temp + Q_strlen( temp );\n\t\twhile( temp[0] )\n\t\t{\n"),
+        ("\t\t\tslash = Q_strrchr( temp, '/' );\n\t\t\tbackslash = Q_strrchr( temp, '\\\\' );\n\t\t\tcolon = Q_strrchr( temp, ':' );\n"
+         "\t\t\tseparator = temp;\n\t\t\tif( separator < slash )\n\t\t\t\tseparator = slash;\n\t\t\tif( separator < backslash )\n"
+         "\t\t\t\tseparator = backslash;\n\t\t\tif( separator < colon )\n\t\t\t\tseparator = colon;\n\t\t\t*((char *)separator) = 0;\n",
+         "\t\t\t// The last separator, found from the end of the name.\n"
+         "\t\t\tdo hlp_end--; while( hlp_end > temp && *hlp_end != '/' && *hlp_end != '\\\\' && *hlp_end != ':' );\n"
+         "\t\t\t*hlp_end = 0;\n")])
     overlay.amend("engine/server/sv_init.c", [
         ("\tsv.worldmodel = sv.models[WORLD_INDEX] = Mod_LoadWorld(",
          "\t{ extern void HLP_SaveSettle(void); HLP_SaveSettle(); }\n\tsv.worldmodel = sv.models[WORLD_INDEX] = Mod_LoadWorld(")])

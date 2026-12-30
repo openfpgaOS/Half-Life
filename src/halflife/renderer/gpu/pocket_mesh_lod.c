@@ -13,17 +13,41 @@ typedef struct {
 } vertex_work;
 #define NONE (~0u)
 
-static int edge_key(const void *pa,const void *pb)
+/* Order by cost, then by the two vertices. Edges that compare equal are equal
+ * in every field, so the sorted array does not depend on the method. */
+static inline int edge_after(const edge *a,const edge *b)
 {
-    const edge *a=pa,*b=pb;
-    if(a->a!=b->a)return a->a<b->a?-1:1;
-    return a->b<b->b?-1:a->b!=b->b;
+    if(a->cost!=b->cost)return a->cost>b->cost;
+    return ((uint32_t)a->a<<16|a->b)>((uint32_t)b->a<<16|b->b);
 }
-static int edge_cost(const void *pa,const void *pb)
+static int edge_order(const void *a,const void *b)
+{ return edge_after(a,b)-edge_after(b,a); }
+/* Quicksort in place, much faster than the C library's qsort. That one takes
+ * over should the pivots be bad. */
+static void sort_edges(edge *e,unsigned n,unsigned depth)
 {
-    const edge *a=pa,*b=pb;
-    if(a->cost!=b->cost)return a->cost<b->cost?-1:1;
-    return edge_key(pa,pb);
+    while(n>10){
+        if(!depth--){qsort(e,n,sizeof(*e),edge_order);return;}
+        edge *m=e+(n-1)/2,*z=e+n-1,x;
+        if(edge_after(e,m)){x=*e;*e=*m;*m=x;}
+        if(edge_after(m,z)){x=*m;*m=*z;*z=x;if(edge_after(e,m)){x=*e;*e=*m;*m=x;}}
+        const edge pivot=*m;
+        edge *i=e-1,*j=e+n;
+        for(;;){
+            do i++;while(edge_after(&pivot,i));
+            do j--;while(edge_after(j,&pivot));
+            if(i>=j)break;
+            x=*i;*i=*j;*j=x;
+        }
+        unsigned low=(unsigned)(j-e)+1; /* 1 to n-1 */
+        if(low<n-low){sort_edges(e,low,depth);e+=low;n-=low;}
+        else{sort_edges(e+low,n-low,depth);n=low;}
+    }
+    for(unsigned i=1;i<n;i++){
+        const edge v=e[i];unsigned j=i;
+        for(;j&&edge_after(e+j-1,&v);j--)e[j]=e[j-1];
+        e[j]=v;
+    }
 }
 static unsigned root(vertex_work *w,unsigned i)
 {
@@ -106,7 +130,7 @@ unsigned HLP_MeshReduce(const hlp_lod_vertex *v,unsigned nv,hlp_lod_triangle *t,
             edges[ne++]=(edge){a<b?a:b,a<b?b:a,0};
         }
     }
-    qsort(edges,ne,sizeof(*edges),edge_key);
+    sort_edges(edges,ne,40); /* all costs are 0 here */
     for(unsigned i=0;i<ne;){
         unsigned j=i+1;while(j<ne&&edges[i].a==edges[j].a&&edges[i].b==edges[j].b)j++;
         if(j-i!=2){w[edges[i].a].locked=1;w[edges[i].b].locked=1;}
@@ -123,7 +147,7 @@ unsigned HLP_MeshReduce(const hlp_lod_vertex *v,unsigned nv,hlp_lod_triangle *t,
             if(length>max_error*max_error||dot(v[a].normal,v[b].normal)<0.5f)continue;
             edges[ne++]=(edge){a<b?a:b,a<b?b:a,length};
         }
-        qsort(edges,ne,sizeof(*edges),edge_cost);
+        sort_edges(edges,ne,40);
         unsigned before=left;
         for(unsigned i=0;i<ne&&left>target;i++){
             unsigned a=root(w,edges[i].a),b=root(w,edges[i].b);

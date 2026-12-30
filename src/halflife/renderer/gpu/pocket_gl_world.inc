@@ -36,7 +36,8 @@ static unsigned hlp_world_victim(void)
     unsigned best=HLP_WORLD_SLOTS;
     for(unsigned n=0;n<HLP_WORLD_PROBES;n++){
         unsigned i=hlp_world_hand;hlp_world_hand=(hlp_world_hand+1)&(HLP_WORLD_SLOTS-1);
-        if(!hlp_world_cache[i].key||hlp_async_flips-hlp_world_cache[i].frame>=2u)return i;
+        if(!hlp_world_cache[i].key||(hlp_async_flips-hlp_world_cache[i].frame>=2u&&
+           (uint16_t)(hlp_epoch16()-hlp_world_cache[i].poly->q_epoch)>=2u))return i; /* q_epoch: by the short way */
         if(best==HLP_WORLD_SLOTS||hlp_world_cache[i].age<hlp_world_cache[best].age)best=i;
     }
     return best;
@@ -46,15 +47,24 @@ static int hlp_world_batch;
 static ofgl_world_poly_t *hlp_world_polys[128];
 static unsigned hlp_world_batches,hlp_world_surfaces;
 static unsigned hlp_world_hits,hlp_world_misses,hlp_world_evictions,hlp_world_pressure;
-static void hlp_world_flush_pending(void)
+/* A batch in which every face came by the short way may go on with another
+ * texture (pocket_gl_quick.inc): from face 'first' on it shows that one. */
+#define HLP_WORLD_RUNS 48u
+static struct { uint16_t first,texture; } hlp_world_run[HLP_WORLD_RUNS];
+unsigned hlp_world_runs; /* textures after the first one */
+static int hlp_world_run_texture; /* the first one */
+static unsigned hlp_world_quick; /* faces of the batch that came by the short way */
+static void hlp_quick_draw(unsigned runs,unsigned count);
+/* 'count' faces from number 'first' on; those of hlp_world_lit_n are lit */
+static void hlp_world_draw(unsigned first,unsigned count)
 {
-    unsigned count=hlp_world_count;
-    hlp_world_count=0; /* draws and allocation callbacks can enter GL again */
+    ofgl_world_poly_t *const *const pending=hlp_world_polys+first;
+    hlp_lm_rec *const pending_lit=hlp_world_lit+first;
     /* Single-pass faces of this batch: hand their constants to the draw and
      * clear the slots for the next batch. */
     hlp_lm_rec lit[sizeof(hlp_world_polys)/sizeof(*hlp_world_polys)];
     ofgl_world_poly_t *order[sizeof(hlp_world_polys)/sizeof(*hlp_world_polys)];
-    ofgl_world_poly_t *const *polys=hlp_world_polys;
+    ofgl_world_poly_t *const *polys=pending;
     if(hlp_world_lit_n){
         /* The faces of a batch are opaque, depth-tested and share texture and
          * state: their order does not matter. Lit and ordinary faces, and the
@@ -67,20 +77,20 @@ static void hlp_world_flush_pending(void)
          * order. Keep the queue intact for the uncommon regrouping case. */
         unsigned i=0,last=0;
         for(;i<count;i++){
-            const unsigned r=rank[hlp_world_lit[i].on&7u];
+            const unsigned r=rank[pending_lit[i].on&7u];
             if(r<last)break;
-            last=r;lit[i]=hlp_world_lit[i];
+            last=r;lit[i]=pending_lit[i];
         }
         if(i<count){
             unsigned n=0;
             for(unsigned k=0;k<4;k++)for(unsigned j=0;j<count;j++)
-                if(hlp_world_lit[j].on==kind[k]){order[n]=hlp_world_polys[j];lit[n++]=hlp_world_lit[j];}
+                if((pending_lit[j].on&7u)==kind[k]){order[n]=pending[j];lit[n++]=pending_lit[j];}
             if(n==count)polys=order;
-            else for(unsigned j=0;j<count;j++)lit[j]=hlp_world_lit[j]; /* unknown shift: original order */
+            else for(unsigned j=0;j<count;j++)lit[j]=pending_lit[j]; /* unknown shift: original order */
         }
         /* Ordinary faces read only on. WorldLit fills the other fields
          * before enabling the slot for a subsequent lit face. */
-        for(unsigned j=0;j<count;j++)hlp_world_lit[j].on=0;
+        for(unsigned j=0;j<count;j++)pending_lit[j].on=0;
         hlp_world_lit_n=0;hlp_world_lit_draw=lit;
     }
     ofgl_array_t old=ofgl_va_vertex;
@@ -88,8 +98,33 @@ static void hlp_world_flush_pending(void)
     OFGL_DrawWorldPolys(polys,count);
     hlp_world_lit_draw=NULL;
     ofgl_va_vertex=old;
+}
+static void hlp_world_flush_pending(void)
+{
+    const unsigned count=hlp_world_count,runs=hlp_world_runs,quick=hlp_world_quick;
+    hlp_world_count=hlp_world_runs=hlp_world_quick=0; /* draws and allocation callbacks can enter GL again */
+    if(quick==count)hlp_quick_draw(runs,count);
+    else hlp_world_draw(0,count);
     hlp_world_batches++;hlp_world_surfaces+=count;
 }
+/* An ordinary face is about to join the batch, or to change luxels in front of
+ * it: the faces of all textures but the last go out now, as they would have when
+ * that one was bound. */
+static __attribute__((noinline)) void hlp_world_cut(void)
+{
+    const unsigned first=hlp_world_run[hlp_world_runs-1u].first,count=hlp_world_count;
+    const int bound=ofgl_tex_bound[0];
+    hlp_world_runs--;hlp_world_count=hlp_world_quick=hlp_world_lit_n=first;
+    ofgl_tex_bound[0]=hlp_world_run_texture;
+    hlp_world_flush_pending();
+    ofgl_tex_bound[0]=bound;
+    for(unsigned i=0;first+i<count;i++){
+        hlp_world_polys[i]=hlp_world_polys[first+i];
+        hlp_world_lit[i]=hlp_world_lit[first+i];hlp_world_lit[first+i].on=0;
+    }
+    hlp_world_count=hlp_world_quick=hlp_world_lit_n=count-first;
+}
+void HLP_GL_QuickCut(void){if(hlp_world_runs)hlp_world_cut();}
 void HLP_GL_WorldBatch(int enabled)
 {
     hlp_world_flush();
@@ -108,6 +143,7 @@ void HLP_GL_ResetWorld(void)
     extern void HLP_GL_ReleaseStudioScratch(void);
     HLP_GL_ReleaseStudioScratch();
     hlp_lit_reset();
+    hlp_decal_reset();
     hlp_lit_budget=HLP_LIT_BUDGET;
     hlp_world_cache_exhausted=0;
     hlp_world_epoch++;
@@ -180,7 +216,9 @@ static int hlp_draw_world_poly(const glpoly2_t *p,int light,float so,float to)
         /* Submit CPU batches before evicting a face that the pending batch
          * may hold (one drawn this frame), then retire GPU fetches that can
          * still refer to this entry's immutable vertex storage. */
-        if(cache&&hlp_async_flips-hlp_world_cache[h].frame<2u)hlp_world_flush();
+        int pending=cache&&hlp_async_flips-hlp_world_cache[h].frame<2u;
+        for(unsigned i=0;cache&&!pending&&i<hlp_world_count;i++)pending=hlp_world_polys[i]==cache; /* by the short way */
+        if(pending)hlp_world_flush();
         if(HLP_DETAIL&&cache)hlp_world_evictions++;
         if(cache)hlp_world_write_barrier(cache);
         free(OFGL_WorldPolyStorage(cache));free(hlp_world_cache[h].vertices);hlp_world_cache[h].vertices=NULL;
@@ -234,6 +272,7 @@ static int hlp_draw_world_poly(const glpoly2_t *p,int light,float so,float to)
         }
     }
     if(hlp_world_batch){
+        if(hlp_world_runs)hlp_world_cut();
         hlp_world_polys[hlp_world_count++]=cache;
         if(hlp_world_count==sizeof(hlp_world_polys)/sizeof(*hlp_world_polys))hlp_world_flush();
         return 1;
@@ -317,6 +356,7 @@ void HLP_GL_WorldAppend(void)
     unsigned h=hlp_world_pending_slot;
     hlp_world_pending_poly=NULL;
     if(HLP_DETAIL)hlp_world_hits++;
+    if(hlp_world_runs)hlp_world_cut();
     hlp_world_cache[h].age=++hlp_world_age;hlp_world_cache[h].frame=hlp_async_flips;
     hlp_world_polys[hlp_world_count++]=poly;
     if(hlp_world_count==sizeof(hlp_world_polys)/sizeof(*hlp_world_polys))hlp_world_flush();
@@ -356,9 +396,25 @@ int HLP_GL_WorldLightSurface(msurface_t *fa)
             cache->bounds_min_z=source->bounds_min_z;cache->bounds_max_z=source->bounds_max_z;
         }
     }
+    if(hlp_world_runs)hlp_world_cut();
     hlp_world_polys[hlp_world_count++]=cache;
     if(hlp_world_count==sizeof(hlp_world_polys)/sizeof(*hlp_world_polys))hlp_world_flush();
     return 1;
+}
+/* A masked entity (kRenderTransAlpha: fences, grates, ladders) can be lit by the
+ * unit as well: the texel key does the alpha test (hlp_alpha_key), in front of
+ * the multiplication, and a texture without holes passes it everywhere. */
+static int hlp_lm_masked(ofgl_tex_t *base)
+{
+    if(!base||(hlp_lm_cvar!=7&&hlp_lm_cvar!=8)||hlp_alpha_func!=GL_GREATER||hlp_alpha_ref>=1.0f||ofgl_cur_color[3]!=1.0f)return 0;
+    return !base->has_alpha||hlp_alpha_key(base,255);
+}
+/* The unit fetches its luxels from the fetch domain of the draw: the base
+ * texture has to be in the fast tier already, where the atlas is. (A texture's
+ * GPU handle is made by its first draw, which is two-pass.) */
+static int hlp_lm_base_ready(const ofgl_tex_t *base)
+{
+    return base->texels&&!base->degraded&&base->wrap_s==GL_REPEAT&&base->wrap_t==GL_REPEAT&&base->gtex_valid&&OFQ2_TexIsFast(&base->gtex);
 }
 /* First face of a world batch: is the state the opaque world pass, and can the
  * bound texture be lit by the unit? (Kept out of the per-face path.) */
@@ -372,27 +428,19 @@ static __attribute__((noinline)) void hlp_lm_batch_check(unsigned batch)
         if(hlp_world_count){hlp_lm_check=5;return;}
         hlp_lm_rescale();
     }
-    const ofgl_tex_t *base=hlp_bound_image();
-    hlp_lm_base=base;hlp_lm_cvar=hlp_light_cv?(int)hlp_light_cv->value:0;
+    ofgl_tex_t *base=hlp_bound_image();
+    hlp_lm_base=base;
+    const int cvar=hlp_light_cv?(int)hlp_light_cv->value:0;
+    if(cvar!=hlp_lm_cvar){hlp_lm_cvar=cvar;hlp_lm.serial=++hlp_lm_serial_next;} /* constants may be others */
     if(!hlp_lm_usable())hlp_lm_check=1;
-    else if(ofgl_blend_on||hlp_alpha_test||!ofgl_depth_test||!ofgl_depth_mask||hlp_depth_func!=GL_LEQUAL||
-       hlp_light_active||!ofgl_tex2d_enabled||hlp_cpu_state_required(base))hlp_lm_check=4;
-    /* The unit fetches its luxels from the fetch domain of the draw: the
-     * base texture has to be in the fast tier already, where the atlas is.
-     * (A texture's GPU handle is made by its first draw, which is two-pass.) */
-    else if(!base||!base->texels||base->degraded||base->wrap_s!=GL_REPEAT||base->wrap_t!=GL_REPEAT||
-       !base->gtex_valid||!OFQ2_TexIsFast(&base->gtex))hlp_lm_check=5;
+    else if(ofgl_blend_on||(hlp_alpha_test&&!hlp_lm_masked(base))||!ofgl_depth_test||!ofgl_depth_mask||hlp_depth_func!=GL_LEQUAL||
+       hlp_light_active||!ofgl_tex2d_enabled||hlp_cpu_state_of(base))hlp_lm_check=4;
+    else if(!base||!hlp_lm_base_ready(base))hlp_lm_check=5;
 }
-/* The edge-on and grazing tests of a face depend on the eye (its distance to
- * the face's plane comes with it), the focal scale and gl_pocket_lightmaps,
- * besides what does not change for the face and the stored size of its
- * texture. A view tag names each such view: a new tag for every new view, the
- * old one again for a view still in the table of 32 (the world and each brush
- * model see their own eye). A tag is never reused. A face keeps the outcome
- * of its last test with the tag it was made for. */
-#define HLP_LM_VERDICT_PASS 1u
-#define HLP_LM_VERDICT_EDGE 2u
-#define HLP_LM_VERDICT_GRAZE 3u
+/* What a face is asked in a view (pocket_gl_quick.inc) depends on the eye, the
+ * focal scale and the clip planes. A tag names each such view: a new tag for
+ * every new view, the old one again for a view still in the table of 32 (the
+ * world and each brush model see their own eye). A tag is never reused. */
 typedef struct { uint32_t key[5],tag,age; } hlp_lm_view;
 static hlp_lm_view hlp_lm_views[32];
 static uint32_t hlp_lm_view_next,hlp_lm_view_age;
@@ -418,10 +466,45 @@ static inline uint32_t hlp_lm_view_tag(const float *eye)
 {
     /* the bits of the floats (the build does not assume strict aliasing) */
     const uint32_t *e=(const uint32_t *)eye,*xs=(const uint32_t *)&ofgl_pc_xs;
-    const uint32_t key[5]={e[0],e[1],e[2],*xs,(uint32_t)hlp_lm_cvar};
+    const uint32_t key[5]={e[0],e[1],e[2],*xs,hlp_world_bounds_serial};
     if(hlp_lm_view_same(hlp_lm_view_last,key))return hlp_lm_view_last->tag;
     return hlp_lm_view_find(key);
 }
+/* Is the face seen (nearly) edge-on (HLP_LM_EDGE_ON)? far2, h2: the squares of
+ * the distance to its farthest point and of the eye's height over its plane. */
+static inline int hlp_lm_edge_on(const ofgl_world_poly_t *poly,const float *eye,const mplane_t *plane,float *far_2,float *h_2)
+{
+    float d2=0.0f,far2=0.0f;
+    for(int a=0;a<3;a++){
+        const float p=eye[a],lo=poly->center[a]-poly->extent[a],hi=poly->center[a]+poly->extent[a];
+        /* Without branches: o = p<lo ? lo-p : p>hi ? p-hi : 0 and q = the
+         * larger of p-lo, hi-p (lo < hi: the extent is at least 1/8; a
+         * zero difference is +0 either way). The arithmetic is the one the
+         * branchy form compiled to: o*o rounded before it is added (the
+         * barrier keeps it from being fused), q*q fused into far2. */
+        const float o=fmaxf(fmaxf(lo-p,p-hi),0.0f),q=fmaxf(p-lo,hi-p);
+        float oo=o*o;
+        __asm__("":"+f"(oo));
+        d2+=oo;far2=fmaf(q,q,far2);
+    }
+    /* PlaneDiff( eye, plane ) in the arithmetic it compiled to where the
+     * face is drawn: the off-axis dot product fused as e1n1 + e0n0 + e2n2 */
+    float plane_h;
+    if(plane->type<3)plane_h=eye[plane->type]-plane->dist;
+    else{
+        float t=eye[1]*plane->normal[1];
+        t=fmaf(eye[0],plane->normal[0],t);t=fmaf(eye[2],plane->normal[2],t);
+        plane_h=t-plane->dist;
+    }
+    const float h2=plane_h*plane_h;
+    *far_2=far2;*h_2=h2;
+    return h2<HLP_LM_EDGE_ON*HLP_LM_EDGE_ON*d2;
+}
+#ifdef HLP_CHECK_WORK
+static const ofgl_world_poly_t *hlp_lm_took; /* the last face HLP_GL_WorldLit took */
+static hlp_lm_rec hlp_lm_took_rec;
+static unsigned hlp_lm_made; /* constants worked out so far */
+#endif
 /* Single-pass variant of HLP_GL_WorldAppend for the face accepted by the last
  * HLP_GL_WorldCull (of_world.h hlp_lm_face): the face joins the batch with its
  * lightmap constants and needs no lightmap pass. Returns 0, with nothing
@@ -431,6 +514,7 @@ int HLP_GL_WorldLit(const hlp_lm_face *f)
 {
     ofgl_world_poly_t *poly=hlp_world_pending_poly;
     if(!poly)return 0;
+    if(hlp_world_runs)hlp_world_cut();
     const unsigned batch=hlp_world_batches+1u;
     if(!hlp_world_count||hlp_lm_checked!=batch)hlp_lm_batch_check(batch);
     if(hlp_lm_check){
@@ -440,85 +524,37 @@ int HLP_GL_WorldLit(const hlp_lm_face *f)
     const ofgl_tex_t *base=hlp_lm_base;
     const int own_size=base->w==f->tex_w&&base->h==f->tex_h;
     float graze=0.0f;
-#ifndef HLP_LM_CELLS
-    const uint32_t vtag=hlp_lm_view_tag(f->eye);
-    /* The outcome of the last test, when it was made for this view and (unless
-     * edge-on, which does not look at the texture) the stored size it used. */
-    if(poly->lm_vtag==vtag&&(poly->lm_verdict==HLP_LM_VERDICT_EDGE||
-       (poly->lm_verdict&&poly->lm_kw==base->w&&poly->lm_kh==base->h))){
-        if(poly->lm_verdict==HLP_LM_VERDICT_EDGE){hlp_gc_stat[12]++;hlp_lm_refused=3;return 0;}
-        if(poly->lm_verdict==HLP_LM_VERDICT_GRAZE){hlp_gc_stat[own_size?26:24]++;hlp_lm_refused=11;return 0;}
-    } else
-#endif
     {
+        float far2,h2;
+        if(hlp_lm_edge_on(poly,f->eye,f->plane,&far2,&h2)&&!(hlp_lmedge_cv&&hlp_lmedge_cv->value==0.0f)){hlp_gc_stat[12]++;hlp_lm_refused=3;return 0;}
 #ifndef HLP_LM_CELLS
-        poly->lm_vtag=vtag;poly->lm_verdict=HLP_LM_VERDICT_EDGE;
+        if(hlp_lm_cvar<7)
 #endif
-        /* edge-on (HLP_LM_EDGE_ON): the cached polygon's bounds are at hand */
-        float d2=0.0f,far2=0.0f;
-        for(int a=0;a<3;a++){
-            const float p=f->eye[a],lo=poly->center[a]-poly->extent[a],hi=poly->center[a]+poly->extent[a];
-            /* Without branches: o = p<lo ? lo-p : p>hi ? p-hi : 0 and q = the
-             * larger of p-lo, hi-p (lo < hi: the extent is at least 1/8; a
-             * zero difference is +0 either way). The arithmetic is the one the
-             * branchy form compiled to: o*o rounded before it is added (the
-             * barrier keeps it from being fused), q*q fused into far2. */
-            const float o=fmaxf(fmaxf(lo-p,p-hi),0.0f),q=fmaxf(p-lo,hi-p);
-            float oo=o*o;
-            __asm__("":"+f"(oo));
-            d2+=oo;far2=fmaf(q,q,far2);
-        }
-        /* PlaneDiff( eye, plane ) in the arithmetic it compiled to where the
-         * face is drawn: the off-axis dot product fused as e1n1 + e0n0 + e2n2 */
-        const mplane_t *plane=f->plane;
-        float plane_h;
-        if(plane->type<3)plane_h=f->eye[plane->type]-plane->dist;
-        else{
-            float t=f->eye[1]*plane->normal[1];
-            t=fmaf(f->eye[0],plane->normal[0],t);t=fmaf(f->eye[2],plane->normal[2],t);
-            plane_h=t-plane->dist;
-        }
-        const float h2=plane_h*plane_h;
-        if(h2<HLP_LM_EDGE_ON*HLP_LM_EDGE_ON*d2&&!(hlp_lmedge_cv&&hlp_lmedge_cv->value==0.0f)){hlp_gc_stat[12]++;hlp_lm_refused=3;return 0;}
         if(f->tex_w>0&&f->tex_h>0){
             /* A face that recedes too steeply (HLP_LM_GRAZE). k2: stored
-             * texels per world unit along the
-             * face's denser axis, squared; it only changes with the size the
-             * bound texture is stored at. */
-            if(poly->lm_kw!=base->w||poly->lm_kh!=base->h){
-                float ks=(float)base->w/(float)f->tex_w,kt=(float)base->h/(float)f->tex_h;
-                if(f->vecs){
-                    const float *v=f->vecs;
-                    ks*=ks*(v[0]*v[0]+v[1]*v[1]+v[2]*v[2]);kt*=kt*(v[4]*v[4]+v[5]*v[5]+v[6]*v[6]);
-                } else {ks*=ks;kt*=kt;}
-                poly->lm_k2=ks>kt?ks:kt;poly->lm_kw=(uint16_t)base->w;poly->lm_kh=(uint16_t)base->h;
-            }
+             * texels per world unit along the face's denser axis, squared. */
+            float ks=(float)base->w/(float)f->tex_w,kt=(float)base->h/(float)f->tex_h;
+            if(f->vecs){
+                const float *v=f->vecs;
+                ks*=ks*(v[0]*v[0]+v[1]*v[1]+v[2]*v[2]);kt*=kt*(v[4]*v[4]+v[5]*v[5]+v[6]*v[6]);
+            } else {ks*=ks;kt*=kt;}
             /* Q^2 = D^6 k^2 / (focal^2 h^4) against the limit squared */
-            const float q=far2*far2*far2*poly->lm_k2,fh=ofgl_pc_xs*h2;
-            if(hlp_lm_cvar!=7){
+            const float q=far2*far2*far2*(ks>kt?ks:kt),fh=ofgl_pc_xs*h2;
+            if(hlp_lm_cvar<7){
                 const float g=(own_size?HLP_LM_GRAZE_PAGE:hlp_lm_cvar==6?HLP_LM_GRAZE_WIDE:HLP_LM_GRAZE)*fh;
-                if(q>g*g){
-#ifndef HLP_LM_CELLS
-                    poly->lm_verdict=HLP_LM_VERDICT_GRAZE;
-#endif
-                    hlp_gc_stat[own_size?26:24]++;hlp_lm_refused=11;return 0;
-                }
+                if(q>g*g){hlp_gc_stat[own_size?26:24]++;hlp_lm_refused=11;return 0;}
             }
-#ifdef HLP_LM_CELLS
             graze=h2>0.0f?sqrtf(q)/fh:1e9f;
-#endif
         }
-#ifndef HLP_LM_CELLS
-        poly->lm_verdict=HLP_LM_VERDICT_PASS;
-#endif
+        (void)graze;
     }
     const ofgl_tex_t *page=hlp_lm_page_texture(f->texnum);
     if(f->page<0||!page||f->tex_w<=0||f->tex_h<=0||!hlp_lm_reserve((unsigned)f->pages)||(unsigned)f->page>=hlp_lm.pages){
         hlp_gc_stat[15]++;hlp_lm_refused=6;return 0;
     }
     hlp_lm_rec *r=&hlp_world_lit[hlp_world_count];
-    if(poly->lm_shift&&poly->lm_epoch==hlp_lm.serial&&poly->lm_bw==base->w&&poly->lm_bh==base->h&&poly->lm_sig==f->light_sig&&poly->lm_gen==page->lm_gen&&
-       poly->lm_texnum==(uint16_t)f->texnum&&poly->lm_base==base&&poly->lm_mode==(uint8_t)hlp_lm_cvar&&
+    if(poly->lm_shift&&poly->lm_epoch==(uint16_t)hlp_lm.serial&&poly->lm_bw==base->w&&poly->lm_bh==base->h&&poly->lm_sig==f->light_sig&&poly->lm_gen==page->lm_gen&&
+       poly->lm_texnum==(uint16_t)f->texnum&& /* of the texture only its size counts: the frames of an animation share them */
        (int32_t)(hlp_texture_frame-poly->lm_until)<0&&
        (!own_size||(page->lm_slot==(unsigned)f->page+1u&&hlp_lm.tex[f->page]==(uint16_t)f->texnum))){
         /* nothing the constants depend on has changed since they were worked out */
@@ -540,17 +576,30 @@ int HLP_GL_WorldLit(const hlp_lm_face *f)
             r->cs=(int)((unsigned)b->ax<<b->shift)-b->u0;r->ct=(int)((unsigned)b->ay<<b->shift)-b->v0;
             r->on=b->shift;hlp_gc_stat[23]++;
         }
-        poly->lm_cs=r->cs;poly->lm_ct=r->ct;poly->lm_shift=r->on;
-        poly->lm_epoch=hlp_lm.serial;poly->lm_bw=(uint16_t)base->w;poly->lm_bh=(uint16_t)base->h;poly->lm_sig=f->light_sig;poly->lm_gen=page->lm_gen;poly->lm_until=until;
-        poly->lm_texnum=(uint16_t)f->texnum;poly->lm_base=base;poly->lm_mode=(uint8_t)hlp_lm_cvar;
+        poly->lm_cs=(uint16_t)r->cs;poly->lm_ct=(uint16_t)r->ct;poly->lm_shift=r->on;
+#ifdef HLP_CHECK_WORK
+        hlp_lm_made++;
+#endif
+        poly->lm_epoch=(uint16_t)hlp_lm.serial;poly->lm_bw=(uint16_t)base->w;poly->lm_bh=(uint16_t)base->h;poly->lm_sig=f->light_sig;poly->lm_gen=page->lm_gen;poly->lm_until=until;
+        poly->lm_texnum=(uint16_t)f->texnum;
     }
 #ifdef HLP_LM_CELLS
     hlp_lm_cell(r,f,own_size);
     r->tpp=graze>65535.0f?1048575u:(uint32_t)(graze*16.0f); /* the grazing measure, x16 (for the model's log) */
 #endif
+#ifdef HLP_CHECK_WORK
+    hlp_lm_took=poly;hlp_lm_took_rec=*r;
+#endif
     hlp_world_lit_n++;hlp_gc_stat[8]++;
     HLP_GL_WorldAppend();
     return 1;
+}
+/* May masked entities ask for the single pass (hlp_lm_masked)? */
+int HLP_GL_LightmapMasked(void)
+{
+    if(!hlp_lm_usable())return 0;
+    const int mode=(int)hlp_light_cv->value;
+    return (mode==7||mode==8)&&(!hlp_alphakey_cv||hlp_alphakey_cv->value);
 }
 int HLP_GL_LightmapMode(void)
 {

@@ -16,7 +16,7 @@ static int hlp_in_begin, hlp_immediate_2d;
 static int hlp_pack_alignment=4;
 static void hlp_gl_PolygonOffset(float factor,float units){hlp_world_flush();hlp_offset_factor=factor;hlp_offset_units=units;}
 static void hlp_gl_ColorMask(GLboolean r,GLboolean g,GLboolean b,GLboolean a)
-{hlp_world_flush();(void)a;hlp_color_mask=(r?0xf800:0)|(g?0x07e0:0)|(b?0x001f:0);}
+{hlp_world_flush();hlp_state_changed();(void)a;hlp_color_mask=(r?0xf800:0)|(g?0x07e0:0)|(b?0x001f:0);}
 static void hlp_gl_TexImage1D(GLenum target,GLint level,GLint internal,GLsizei width,GLint border,GLenum format,GLenum type,const void *data)
 {(void)target;ofgl_TexImage2D(GL_TEXTURE_2D,level,internal,width,1,border,format,type,data);}
 static void hlp_gl_TexSubImage1D(GLenum target,GLint level,GLint x,GLsizei width,GLenum format,GLenum type,const void *data)
@@ -25,20 +25,20 @@ static void hlp_gl_DrawRangeElements(GLenum mode,GLuint start,GLuint end,GLsizei
 {(void)start;(void)end;ofgl_DrawElements(mode,count,type,indices);}
 
 static void hlp_gl_BlendFunc(GLenum src,GLenum dst)
-{hlp_state_flush(src!=hlp_blend_src||dst!=hlp_blend_dst);if(src!=hlp_blend_src||dst!=hlp_blend_dst)hlp_light_finish();hlp_blend_src=src;hlp_blend_dst=dst;}
+{hlp_state_flush(src!=hlp_blend_src||dst!=hlp_blend_dst);if(src!=hlp_blend_src||dst!=hlp_blend_dst){hlp_light_finish();hlp_state_changed();}hlp_blend_src=src;hlp_blend_dst=dst;}
 static void hlp_gl_AlphaFunc(GLenum fn,float ref)
-{hlp_state_flush(fn!=hlp_alpha_func||(ref<0?0:ref>1?1:ref)!=hlp_alpha_ref);hlp_alpha_func=fn;hlp_alpha_ref=ref<0?0:ref>1?1:ref;}
-static void hlp_gl_DepthFunc(GLenum fn){hlp_world_flush();if(fn!=hlp_depth_func)hlp_light_finish();hlp_depth_func=fn;}
+{const int changed=fn!=hlp_alpha_func||(ref<0?0:ref>1?1:ref)!=hlp_alpha_ref;hlp_state_flush(changed);if(changed)hlp_state_changed();hlp_alpha_func=fn;hlp_alpha_ref=ref<0?0:ref>1?1:ref;}
+static void hlp_gl_DepthFunc(GLenum fn){hlp_world_flush();if(fn!=hlp_depth_func){hlp_light_finish();hlp_state_changed();}hlp_depth_func=fn;}
 static void hlp_gl_Scissor(int x,int y,int w,int h)
-{hlp_world_flush();hlp_scissor[0]=x;hlp_scissor[1]=y;hlp_scissor[2]=w;hlp_scissor[3]=h;}
+{hlp_world_flush();hlp_state_changed();hlp_scissor[0]=x;hlp_scissor[1]=y;hlp_scissor[2]=w;hlp_scissor[3]=h;}
 static void hlp_gl_Fogf(GLenum p,float v)
-{hlp_world_flush();
+{hlp_world_flush();hlp_state_changed();
     switch(p){case GL_FOG_MODE:hlp_fog_mode=v;break;case GL_FOG_DENSITY:hlp_fog_density=v;break;
     case GL_FOG_START:hlp_fog_start=v;break;case GL_FOG_END:hlp_fog_end=v;break;}
 }
 static void hlp_gl_Fogi(GLenum p,int v){hlp_gl_Fogf(p,v);}
 static void hlp_gl_Fogfv(GLenum p,const float *v)
-{hlp_world_flush();if(p==GL_FOG_COLOR)memcpy(hlp_fog_color,v,sizeof(hlp_fog_color));else hlp_gl_Fogf(p,*v);}
+{hlp_world_flush();hlp_state_changed();if(p==GL_FOG_COLOR)memcpy(hlp_fog_color,v,sizeof(hlp_fog_color));else hlp_gl_Fogf(p,*v);}
 static void hlp_gl_TexParameteri(GLenum target,GLenum p,int value)
 {hlp_world_flush();
     int id=ofgl_tex_bound[ofgl_active_tmu];
@@ -376,6 +376,9 @@ int HLP_GL_WaterPoly(const float *v,unsigned n)
     return 1;
 }
 #include "pocket_water_mesh.inc"
+static unsigned hlp_sprite_quads;
+#include "pocket_gl_sprite.inc"
+#include "pocket_gl_decal_words.inc"
 static void hlp_gl_DepthRange(double a,double b) { ofgl_DepthRangef((float)a,(float)b); }
 static void hlp_gl_Flush(void) {hlp_world_flush(); if(hlp_deferred_clear)(void)ofgl_fb(); OFQ2_KickNow(); }
 static void hlp_gl_Finish(void) {hlp_world_flush(); if(hlp_deferred_clear)(void)ofgl_fb(); OFQ2_Finish(); ofgl_gpu_pending=0; }

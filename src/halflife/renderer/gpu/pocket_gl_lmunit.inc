@@ -63,15 +63,19 @@
  *
  * Fallback (the face is drawn in two passes, as before): no unit, no 0x67,
  * gl_pocket_lightmaps 2, any blend/alpha-test/depth state other than the
- * opaque world pass, a clamped base texture or one that is not in the fast
- * tier yet (its first draw), a page that is not 128 x 128, no room in the fast
- * tier for the whole atlas, the atlas not initialised yet (the first frames of
- * a level), a face that recedes too steeply (HLP_LM_GRAZE). The engine hook (pocket_world_chain.inc) adds: decals on the face or
- * within reach of it, dynamic lights, masked or special surfaces, faces seen
- * edge-on, entities that are not kRenderNormal, no overbright.
- * gl_pocket_lightmaps: 1 default, 2 two passes, 3 page faces only, 4 no coarse
- * blocks, 5 no decal-reach rule (of_world.h HLP_GL_LightmapMode), 6 wider
- * grazing limit for block faces, 7 no grazing limit (HLP_LM_GRAZE below).
+ * opaque world pass or a masked entity's (hlp_lm_masked), a clamped base
+ * texture or one that is not in the fast tier yet (its first draw), a page that
+ * is not 128 x 128, no room in the fast tier for the whole atlas, the atlas not
+ * initialised yet (the first frames of a level), a face that recedes too steeply
+ * (HLP_LM_GRAZE). The engine hook (pocket_world_chain.inc) adds: decals on the
+ * face or within reach of it, dynamic lights, special surfaces, faces seen
+ * edge-on, entities that are neither kRenderNormal nor masked, no overbright.
+ * gl_pocket_lightmaps: 1 single pass, 2 two passes, 3 page faces only, 4 no
+ * coarse blocks, 5 no decal-reach rule (of_world.h HLP_GL_LightmapMode), 6 wider
+ * grazing limit for block faces, 7 (default) no grazing limit (HLP_LM_GRAZE
+ * below), decals after the lighting and masked entities (fences, grates,
+ * ladders) in a single pass, 8 as 7 with the decals before the lightmap pass, 9
+ * as 7 with masked entities in two passes.
  */
 #if defined(__has_include)
 #if __has_include("hlp_lm_cells.h")
@@ -141,12 +145,16 @@ typedef struct {int cs,ct;uint8_t on,kind;uint16_t x0,y0,w,h,id;uint32_t tpp;} h
 #else
 typedef struct {int cs,ct;uint8_t on;} hlp_lm_rec; /* on: 0 ordinary, else the unit's shift (4: page or coarse block) */
 #endif
+/* in `on`: the face came by the short way (pocket_gl_quick.inc) and cs holds its
+ * ready constants */
+#define HLP_LM_QUICK 8u
 typedef struct {
     uint16_t ax,ay,w,h;                /* cells; ay counts from the atlas top */
     int u0,v0;                         /* stored-texel coordinate of cell (0,0) */
     uint16_t bw,bh;                    /* stored size of the base texture it was laid out for */
     uint8_t shift,placed;
 } hlp_lm_grid;
+#define HLP_LM_CHANGES 128u              /* in `built`: the face's own light has changed since it has this block */
 typedef struct {
     const void *key;
     hlp_lm_grid grid[2];               /* fine, coarse */
@@ -154,7 +162,7 @@ typedef struct {
     uint32_t fine_sig;                 /* light_sig of the luxels in grid[0] */
     uint32_t page_gen;                 /* whole-page uploads seen when built */
     uint32_t light_sig;                /* the face's light-style values when last seen */
-    uint8_t built,moving;              /* bit g: grid[g] is filled (grid[1] with light_sig); last seen under a moving light */
+    uint8_t built,moving;              /* bit g: grid[g] is filled (grid[1] with light_sig), HLP_LM_CHANGES; last seen under a moving light */
     uint16_t volatile_until;           /* hlp_texture_frame, low half */
 } hlp_lm_block;
 static struct {
@@ -179,6 +187,7 @@ static struct {
     unsigned blocks;
 } hlp_lm;
 static hlp_lm_block hlp_lm_block_table[HLP_LM_BLOCKS];
+#include "pocket_light_levels.inc"
 /* Picture-changing experiments (default off): atlas warm-up rows per frame,
  * the edge-on rule (gl_pocket_lmedge 0 drops it). */
 static cvar_t *hlp_lmwarm_cv,*hlp_lmedge_cv;
@@ -216,9 +225,12 @@ static inline uint16_t hlp_lm_pass_colour(void)
     uint32_t c=(uint32_t)((128.0f/192.0f)*255.0f)&255u;
     return ofgl_rgba_to_565(c|(c<<8)|(c<<16));
 }
-static inline uint16_t hlp_lm_premultiply(unsigned c,unsigned mr,unsigned mg,unsigned mb)
+/* m: 32nds of red and blue, g: 64ths of green. The pass colour is a grey, so
+ * red and blue share a factor, and five bits by a factor of at most 32 do not
+ * reach the red bits. */
+static inline uint16_t hlp_lm_premultiply(unsigned c,unsigned m,unsigned g)
 {
-    return (uint16_t)(((((c>>11)*mr)>>5)<<11)|(((((c>>5)&63u)*mg)>>6)<<5)|(((c&31u)*mb)>>5));
+    return (uint16_t)((((c&0xf81fu)*m>>5)&0xf81fu)|(((c&0x07e0u)*g>>6)&0x07e0u));
 }
 static void hlp_lm_touch(ofgl_tex_t *t,unsigned x0,unsigned y0,unsigned x1,unsigned y1)
 {
@@ -353,7 +365,7 @@ static __attribute__((noinline)) void hlp_lm_sync(void)
 {
     if(!hlp_lm.dirty_n&&!hlp_lm.flush)return;
     const uint16_t pass=hlp_lm_pass_colour();
-    const unsigned mr=(pass>>11)+1u,mg=((pass>>5)&63u)+1u,mb=(pass&31u)+1u;
+    const unsigned mr=(pass>>11)+1u,mg=((pass>>5)&63u)+1u;
     unsigned left=0;
     int flushed=0;
 #ifdef HLP_LM_CELLS
@@ -373,7 +385,7 @@ static __attribute__((noinline)) void hlp_lm_sync(void)
             const unsigned x0=hlp_lm.rect[page][k].x0,w=hlp_lm.rect[page][k].x1-x0+1u;
             for(unsigned y=hlp_lm.rect[page][k].y0;y<=hlp_lm.rect[page][k].y1;y++){
                 const uint16_t *src=t->texels+(size_t)y*HLP_LM_PAGE+x0;
-                for(unsigned c=0;c<w;c++)hlp_lm_rows[c]=hlp_lm_premultiply(src[c],mr,mg,mb);
+                for(unsigned c=0;c<w;c++)hlp_lm_rows[c]=hlp_lm_premultiply(src[c],mr,mg);
                 const int last=--left==0;
                 HLP_GPU_FastUpload(origin+2u*(y*HLP_LM_PITCH+x0),hlp_lm_rows,w*2u,last);
                 flushed|=last;
@@ -387,6 +399,26 @@ static __attribute__((noinline)) void hlp_lm_sync(void)
         if(!hlp_upload_finish()){OFQ2_TextureCacheFlush();hlp_gc_stat[2]++;}
     }
     hlp_lm.dirty_n=0;hlp_lm.flush=0;ofgl_gpu_pending=1;
+}
+/* The luxels [x0, x1) x [y0, y1) of a page changed for one of its faces. They
+ * go into the stream now, in front of the pending batch: a face reads its own
+ * rectangle only. Pages with rectangles still to be sent add this one. */
+static void hlp_lm_luxels(ofgl_tex_t *t,unsigned x0,unsigned y0,unsigned x1,unsigned y1)
+{
+    const unsigned page=t->lm_slot-1u;
+    if(page>=hlp_lm.pages||hlp_lm.epoch!=OFQ2_FastEpoch()||hlp_lm.tex[page]!=(uint16_t)(t-ofgl_tex)||
+       hlp_lm.rects[page]||hlp_lm.rescale||t->w!=HLP_LM_PAGE||t->h!=HLP_LM_PAGE){hlp_lm_touch(t,x0,y0,x1,y1);return;}
+    const uint16_t pass=hlp_lm_pass_colour();
+    const unsigned m=(pass>>11)+1u,g=((pass>>5)&63u)+1u;
+    x0&=~1u;x1=(x1+1u)&~1u; /* whole words */
+    uint32_t to=hlp_lm.base+2u*(((page>>2)*HLP_LM_PAGE+y0)*HLP_LM_PITCH+(page&3u)*HLP_LM_PAGE+x0);
+    for(;y0<y1;y0++,to+=2u*HLP_LM_PITCH){
+        const uint16_t *src=t->texels+(size_t)y0*HLP_LM_PAGE+x0;
+        for(unsigned c=0;c<x1-x0;c++)hlp_lm_rows[c]=hlp_lm_premultiply(src[c],m,g);
+        HLP_GPU_FastUpload(to,hlp_lm_rows,(x1-x0)*2u,0);
+        hlp_gc_stat[18]+=(x1-x0)/2u;
+    }
+    hlp_lm.flush=1;ofgl_gpu_pending=1;
 }
 /* The lightmap page texture of a face, or NULL. */
 static ofgl_tex_t *hlp_lm_page_texture(int texnum)
@@ -405,7 +437,7 @@ static __attribute__((noinline)) int hlp_lm_home(int texnum,unsigned page)
     if(hlp_lm.tex[page]&&hlp_lm.tex[page]!=(uint16_t)texnum){
         ofgl_tex_t *old=&ofgl_tex[hlp_lm.tex[page]];
         /* The page's previous texture was replaced: drop its claim. */
-        if(old->lm_slot==page+1u)old->lm_slot=0;
+        if(old->lm_slot==page+1u){old->lm_slot=0;if(old->quick)hlp_quick_serial++;}
     }
     hlp_lm.tex[page]=(uint16_t)texnum;t->lm_slot=(uint8_t)(page+1u);
     hlp_lm_touch(t,0,0,HLP_LM_PAGE,HLP_LM_PAGE);
@@ -454,33 +486,65 @@ static __attribute__((noinline)) void hlp_lm_cell_label(const hlp_lm_rec *r)
  * texels [u0 + c i, u0 + c i + c) x [v0 + c j, v0 + c j + c), c = 1 << shift,
  * and holds the page luxel under its centre, clamped to the face's own luxels. */
 static __attribute__((noinline)) void hlp_lm_block_fill(const hlp_lm_grid *b,const hlp_lm_face *f,
-    const ofgl_tex_t *base,const ofgl_tex_t *page)
+    const ofgl_tex_t *base,const ofgl_tex_t *page,int changes)
 {
     const uint16_t pass=hlp_lm_pass_colour();
-    const unsigned mr=(pass>>11)+1u,mg=((pass>>5)&63u)+1u,mb=(pass&31u)+1u;
+    const unsigned words=b->w/2u; /* a row holds whole words */
+    uint32_t to=hlp_lm.base+2u*((unsigned)b->ay*HLP_LM_PITCH+b->ax);
+#ifdef HLP_LM_CELLS
+    HLP_GPU_LightmapTag(0xdf800000u|hlp_lm_grid_id(b));
+#endif
+    hlp_gc_stat[21]+=words*b->h;
+    hlp_lm.flush=1;ofgl_gpu_pending=1;
+    /* The cells follow from the face, the stored size its grid was laid out
+     * for, the cell size and the light. A moving light never comes back, and a
+     * light that stays the same needs no second filling. */
+    int known=0;
+    const uint32_t id[HLP_LEVEL_ID]={(uint32_t)(uintptr_t)f->key,page->lm_gen,f->light_sig,(uint32_t)b->bw<<16|b->bh,b->shift,pass,1u};
+    uint32_t *keep=f->moving||!changes||!hlp_short(4)?NULL:hlp_level_find(id,words*b->h,&known);
+    if(known){
+        for(unsigned j=0;j<b->h;j++,to+=2u*HLP_LM_PITCH,keep+=words)HLP_GPU_FastUpload(to,keep,b->w*2u,0);
+        hlp_gc_stat[29]++;
+#ifndef HLP_CHECK_WORK
+        return;
+#else
+        keep-=words*b->h;to-=2u*HLP_LM_PITCH*b->h;
+#endif
+    }
+    const unsigned m=(pass>>11)+1u,g=((pass>>5)&63u)+1u;
     const float sx=(float)f->tex_w/(float)base->w,sy=(float)f->tex_h/(float)base->h;
     const float half=(float)(1u<<b->shift)*0.5f;
     const int smax=f->ext_s/16+1,tmax=f->ext_t/16+1;
     uint8_t col[HLP_LM_PITCH];
-#ifdef HLP_LM_CELLS
-    HLP_GPU_LightmapTag(0xdf800000u|hlp_lm_grid_id(b));
-#endif
+    uint16_t lux[HLP_LM_PAGE];         /* the luxels of one row, premultiplied */
+    int row=-1;
     for(unsigned i=0;i<b->w;i++){
         int l=(int)floorf((((float)(b->u0+(int)(i<<b->shift))+half)*sx-(float)f->mins_s+8.0f)*(1.0f/16.0f));
         if(l<0)l=0;if(l>=smax)l=smax-1;
-        col[i]=(uint8_t)(f->light_s+l);
+        col[i]=(uint8_t)((unsigned)(f->light_s+l)&(HLP_LM_PAGE-1u));
     }
+    const unsigned first=col[0],last=col[b->w-1u]; /* they only grow */
+    uint16_t *cells=hlp_lm_rows;
     for(unsigned j=0;j<b->h;j++){
         int l=(int)floorf((((float)(b->v0+(int)(j<<b->shift))+half)*sy-(float)f->mins_t+8.0f)*(1.0f/16.0f));
         if(l<0)l=0;if(l>=tmax)l=tmax-1;
-        unsigned y=(unsigned)(f->light_t+l);
-        if(y>=HLP_LM_PAGE)y=HLP_LM_PAGE-1u;
-        const uint16_t *src=page->texels+(size_t)y*HLP_LM_PAGE;
-        for(unsigned i=0;i<b->w;i++)hlp_lm_rows[i]=hlp_lm_premultiply(src[col[i]&(HLP_LM_PAGE-1u)],mr,mg,mb);
-        HLP_GPU_FastUpload(hlp_lm.base+2u*((b->ay+j)*HLP_LM_PITCH+b->ax),hlp_lm_rows,b->w*2u,0);
+        if(l!=row){
+            unsigned y=(unsigned)(f->light_t+l);
+            if(y>=HLP_LM_PAGE)y=HLP_LM_PAGE-1u;
+            const uint16_t *src=page->texels+(size_t)y*HLP_LM_PAGE;
+            for(unsigned x=first;x<=last;x++)lux[x]=hlp_lm_premultiply(src[x],m,g);
+            for(unsigned i=0;i<b->w;i++)hlp_lm_rows[i]=lux[col[i]];
+            row=l;
+        }
+#ifdef HLP_CHECK_WORK
+        if(known){
+            if(memcmp(keep+j*words,cells,b->w*2u))gEngfuncs.Con_Printf("HLP_WORK the cells of a block differ\n");
+            continue;
+        }
+#endif
+        if(keep)memcpy(keep+j*words,cells,b->w*2u);
+        HLP_GPU_FastUpload(to+2u*j*HLP_LM_PITCH,cells,b->w*2u,0);
     }
-    hlp_gc_stat[21]+=(b->w*b->h)/2u;
-    hlp_lm.flush=1;ofgl_gpu_pending=1;
 }
 /* Place a grid of the face in the block rows (once per face and grid). */
 static int hlp_lm_grid_place(hlp_lm_grid *g,unsigned shift,const hlp_lm_face *f,const ofgl_tex_t *base)
@@ -536,12 +600,12 @@ static __attribute__((noinline)) const hlp_lm_grid *hlp_lm_block_get(const hlp_l
          * gone the fine grid, which it never touched, is good again. */
         if(!f->moving&&!b->moving){
             if(now-b->changed<HLP_LM_QUIET_FRAMES)b->volatile_until=(uint16_t)(now+HLP_LM_VOLATILE_FRAMES);
-            b->changed=now;
+            b->changed=now;b->built|=HLP_LM_CHANGES;
         }
-        b->light_sig=f->light_sig;b->built&=1u;
+        b->light_sig=f->light_sig;b->built&=1u|HLP_LM_CHANGES;
     }
     b->moving=(uint8_t)f->moving;
-    if(b->page_gen!=page->lm_gen){b->built=0;b->page_gen=page->lm_gen;}
+    if(b->page_gen!=page->lm_gen){b->built&=HLP_LM_CHANGES;b->page_gen=page->lm_gen;}
     /* A style that changes every few frames costs a rebuild and an upload
      * each time: the coarse grid makes that cheaper than the second pass. */
     const unsigned flicker=(int16_t)((uint16_t)now-b->volatile_until)<0;
@@ -566,7 +630,7 @@ static __attribute__((noinline)) const hlp_lm_grid *hlp_lm_block_get(const hlp_l
         if(!hlp_lm_grid_place(g,want?(reduced?3u:4u):HLP_LM_BLOCK_SHIFT,f,base))return NULL;
     }
     if(hlp_lm.frame_cells&&hlp_lm.frame_cells+(unsigned)g->w*g->h>HLP_LM_FRAME_CELLS)return NULL;
-    hlp_lm_block_fill(g,f,base,page);
+    hlp_lm_block_fill(g,f,base,page,b->built&HLP_LM_CHANGES);
     hlp_lm.frame_cells+=(unsigned)g->w*g->h;
     b->built|=(uint8_t)(1u<<want);if(!want)b->fine_sig=f->light_sig;hlp_gc_stat[20]++;
     return g;

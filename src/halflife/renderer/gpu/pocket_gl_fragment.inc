@@ -1,17 +1,29 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "pocket_fragment.h"
-static cvar_t *hlp_fragment_cv;
+static cvar_t *hlp_fragment_cv,*hlp_alphakey_cv;
 static unsigned hlp_fragment_uploads,hlp_fragment_blends;
-static int hlp_fragment_enabled(void)
+/* gl_pocket_fragment and gl_pocket_gpu are looked at when a picture begins and
+ * when the core's capabilities change, not at each of the 1,500 questions a
+ * picture asks. */
+static int hlp_fragment_on;
+static void hlp_fragment_refresh(void)
 {
-    if(!ofgl_supports(HLP_GPU_CAP_FRAGMENT))return 0;
-    if(!hlp_fragment_cv)hlp_fragment_cv=Cvar_Get("gl_pocket_fragment","1",0);
-    return hlp_fragment_cv->value&&hlp_gpu_cv&&hlp_gpu_cv->value;
+    int on=0;
+    if(ofgl_supports(HLP_GPU_CAP_FRAGMENT)){
+        if(!hlp_fragment_cv)hlp_fragment_cv=Cvar_Get("gl_pocket_fragment","1",0);
+        on=hlp_fragment_cv->value&&hlp_gpu_cv&&hlp_gpu_cv->value;
+    }
+    static float alphakey;
+    const float key=hlp_alphakey_cv?hlp_alphakey_cv->value:0.0f;
+    if(on!=hlp_fragment_on||key!=alphakey){hlp_fragment_on=on;alphakey=key;hlp_state_forget();}
 }
+static inline int hlp_fragment_enabled(void){return hlp_fragment_on;}
 static int hlp_alpha_enabled(void)
 {return hlp_fragment_enabled()&&ofgl_supports(HLP_GPU_CAP_ALPHA_PLANE);}
+static void hlp_state_look(void);
+#include "pocket_gl_keyed.inc"
 /* Masked ('{') textures under a plain alpha test use the texel colour key
- * instead of the alpha plane. Their alpha is only 0 or 255 and transparent
+ * instead of the alpha plane. Where their alpha is only 0 or 255, transparent
  * texels are stored as 0x0000 (opaque black is stored as 1), so the key
  * skips exactly the texels the test would discard: the same pixels, without
  * the per-fragment alpha-plane fetch. On a Pocket, close railings drawn
@@ -19,13 +31,19 @@ static int hlp_alpha_enabled(void)
  * per texel (c1a0e); qsim and the RTL replay of the same views draw them
  * correctly, so the key path avoids the fetch. Requires: no blending (the plane would
  * also be the blend alpha), a test that fails for alpha 0 and passes for a
- * full texel at this vertex alpha. gl_pocket_alphakey 0 restores the plane. */
-static cvar_t *hlp_alphakey_cv;
-static int hlp_alpha_key(const ofgl_tex_t *t,int alpha)
+ * full texel at this vertex alpha. gl_pocket_alphakey 0 restores the plane.
+ * Returns 1 for the texture itself, 2 for its keyed copy (soft edges, full
+ * vertex alpha; pocket_gl_keyed.inc), 0 for the plane. */
+static int hlp_alpha_key(ofgl_tex_t *t,int alpha)
 {
-    if(!t||!t->has_alpha||t->partial_alpha||ofgl_blend_on||!hlp_alpha_test)return 0;
+    if(!t||!t->has_alpha||ofgl_blend_on||!hlp_alpha_test)return 0;
     if(!hlp_alphakey_cv)hlp_alphakey_cv=Cvar_Get("gl_pocket_alphakey","1",0);
     if(!hlp_alphakey_cv->value)return 0;
+    if(t->partial_alpha){
+        if(alpha!=255||!hlp_short(64))return 0;
+        if(hlp_state_new)hlp_state_look();
+        return hlp_keyed_find(t)||hlp_keyed_make(t)?2:0;
+    }
     float ref=hlp_alpha_ref*65025.0f;
     unsigned full=255u*(unsigned)(alpha<0?0:alpha>255?255:alpha);
     if(hlp_alpha_func==GL_GREATER){unsigned thr=(unsigned)floorf(ref);return full>thr;}
@@ -225,6 +243,7 @@ static uint32_t hlp_post_hash(int alpha,int r,int g,int b,int flags)
 int HLP_GL_ScreenFadeBegin(int alpha,int r,int g,int b,int flags)
 {
     uint16_t target=0,weight=0;
+    hlp_fragment_refresh(); /* the first call of every picture */
     hlp_post_multiply_last=hlp_post_multiply;hlp_post_multiply=0;
     int on=hlp_shader_ready&&hlp_post_program(alpha,r,g,b,flags,&target,&weight);
     /* a coloured tint cannot reach through multiplying passes: the quad */

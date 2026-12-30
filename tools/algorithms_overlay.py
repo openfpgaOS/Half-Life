@@ -181,11 +181,11 @@ void CL_SetSolidEntities( void )
     # Small, hot and I-cache-missing ref kernels share the app BRAM region
     # (OF_FASTTEXT) with the renderer's state setup.
     fast='__attribute__((section(".app_fasttext"),noinline,optimize("align-functions=4","align-loops=4"))) '
-    edit('ref/gl/gl_rsurf.c',lambda text: replace_once(text,
-        'static texture_t *R_TextureAnimation( msurface_t *s )','static '+fast+'texture_t *R_TextureAnimation( msurface_t *s )'))
-    edit('ref/gl/gl_frustum.c',lambda text: replace_once(text,
-        'qboolean GL_FrustumCullBox( const gl_frustum_t *out,',fast+'qboolean GL_FrustumCullBox( const gl_frustum_t *out,'))
-    if 'ref/gl/gl_rsurf.c' in overlay.files:
+    if 'ref/gl/gl_rsurf.c' in overlay.files: # not in the software renderer
+        edit('ref/gl/gl_rsurf.c',lambda text: replace_once(text,
+            'static texture_t *R_TextureAnimation( msurface_t *s )','static '+fast+'texture_t *R_TextureAnimation( msurface_t *s )'))
+        edit('ref/gl/gl_frustum.c',lambda text: replace_once(text,
+            'qboolean GL_FrustumCullBox( const gl_frustum_t *out,',fast+'qboolean GL_FrustumCullBox( const gl_frustum_t *out,'))
         def clusters(text):
             text=replace_once(text,'#include "pocket_world_list.inc"',
                 '#include "pocket_world_list.inc"\n#include "pocket_world_clusters.inc"')

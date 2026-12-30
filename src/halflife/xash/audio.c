@@ -85,6 +85,7 @@ static void track_peak(const int16_t *samples,unsigned count)
  * ramped silence, then resume, so a fallback sentence came out in fragments.
  * Paint and queue 1.5x the longest recent gap between paints, never less
  * than the engine's setting, bounded below the 8192-frame paint ring. */
+unsigned HLP_AudioMicroseconds(void){return of_time_us();}
 static float mix_ahead = 0.12f;
 static unsigned last_paint;
 static double paint_gap;

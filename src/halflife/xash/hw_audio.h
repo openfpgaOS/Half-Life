@@ -7,6 +7,8 @@ void HLP_HWAudioShutdown(void);
 void HLP_HWAudioUpdate(void);
 void HLP_HWAudioStop(channel_t *channel);
 void HLP_HWAudioSetSound(channel_t *ch, sfx_t *sfx);
+/* A sound has started or changed since the last S_UpdateChannels (tools/unused_work_overlay.py). */
+extern int hlp_sound_news;
 int HLP_HWAudioNext(int start);
 void HLP_HWAudioReset(void);
 void HLP_HWAudioForget(const wavdata_t *wave);

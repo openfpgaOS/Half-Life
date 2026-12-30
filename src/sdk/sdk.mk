@@ -168,6 +168,15 @@ OF_INIT_OBJ = $(OBJ_DIR)/of_init.o
 OF_SDL2_SRC = $(SDK_DIR)/of_sdl2.c
 OF_SDL2_OBJ = $(OBJ_DIR)/of_sdl2.o
 
+# of_double.c replaces libgcc's double precision routines (same results, two to
+# five times faster on this CPU, whose FPU is single precision). Linked in front
+# of $(LIBS), so the linker takes these; --gc-sections drops the unused ones.
+# It never goes through LTO: the compiler adds the calls after LTO has decided
+# which functions are needed. OF_DOUBLE_OBJ= in an app Makefile (after the
+# include of this file) goes back to libgcc.
+OF_DOUBLE_SRC = $(SDK_DIR)/of_double.c
+OF_DOUBLE_OBJ = $(OBJ_DIR)/of_double.o
+
 # ── Sources / objects ────────────────────────────────────────────────
 SRCS_CXX ?=
 # Parent-relative SDK sources must stay inside this app's object directory.
@@ -238,16 +247,16 @@ $(OBJ_DIR)/.sdk-ccid: SDK_FORCE
 	@echo "$(SDK_CC_ID)" > $@
 SDK_FORCE:
 .PHONY: SDK_FORCE
-$(APP_OBJS) $(OF_INIT_OBJ) $(OF_SDL2_OBJ): | $(OBJ_DIR)/.sdk-ccid
+$(APP_OBJS) $(OF_INIT_OBJ) $(OF_SDL2_OBJ) $(OBJ_DIR)/of_double.o: | $(OBJ_DIR)/.sdk-ccid
 
 # ── RISC-V compile + link (inside the container, or explicit host) ───
 # OF_INIT_OBJ is linked alongside the app objects so its constructor
 # (in .init_array, KEEP'd by app.ld) is picked up by the linker even
 # under --gc-sections. OF_SDL2_OBJ supplies the SDL2/SDL_mixer shim and is
 # garbage-collected away when unused.
-$(BUILD_DIR)/app.elf: $(APP_OBJS) $(OF_INIT_OBJ) $(OF_SDL2_OBJ) $(APP_LD) $(CRT_OBJS)
+$(BUILD_DIR)/app.elf: $(APP_OBJS) $(OF_INIT_OBJ) $(OF_SDL2_OBJ) $(OBJ_DIR)/of_double.o $(APP_LD) $(CRT_OBJS)
 	@mkdir -p $(dir $@)
-	$(LD) $(ALL_LDFLAGS) -o $@ $(CRT_OBJS) $(APP_OBJS) $(OF_INIT_OBJ) $(OF_SDL2_OBJ) $(LIBS)
+	$(LD) $(ALL_LDFLAGS) -o $@ $(CRT_OBJS) $(APP_OBJS) $(OF_INIT_OBJ) $(OF_SDL2_OBJ) $(OF_DOUBLE_OBJ) $(LIBS)
 
 # Public APIs contain inline implementations; header updates must invalidate
 # existing objects even when they were built without dependency files.
@@ -274,6 +283,11 @@ $(OF_INIT_OBJ): $(OF_INIT_SRC) $(SDK_API_HEADERS)
 $(OF_SDL2_OBJ): $(OF_SDL2_SRC) $(SDK_API_HEADERS)
 	@mkdir -p $(dir $@)
 	$(CC) $(ALL_CFLAGS) -c -o $@ $<
+
+# SDK flags only: no app flags such as -ffast-math or a profile.
+$(OBJ_DIR)/of_double.o: $(OF_DOUBLE_SRC)
+	@mkdir -p $(dir $@)
+	$(CC) $(SDK_CFLAGS) -fno-lto -c -o $@ $<
 
 endif
 
@@ -306,7 +320,7 @@ app_pc: $(SRCS) $(SRCS_CXX) $(SDK_DIR)/pc/of_sdl2.c $(OF_INIT_SRC) $(SDK_DIR)/in
 
 # ── Clean ────────────────────────────────────────────────────────────
 sdk-clean:
-	rm -f $(APP_OBJS) $(OF_INIT_OBJ) $(OF_SDL2_OBJ) $(BUILD_DIR)/app.elf app_pc
+	rm -f $(APP_OBJS) $(OF_INIT_OBJ) $(OF_SDL2_OBJ) $(OBJ_DIR)/of_double.o $(BUILD_DIR)/app.elf app_pc
 	@if [ "$(OBJ_DIR)" != "." ] && [ -d "$(OBJ_DIR)" ]; then rm -rf "$(OBJ_DIR)"; fi
 
 # ── Container wrapper location ───────────────────────────────────────
