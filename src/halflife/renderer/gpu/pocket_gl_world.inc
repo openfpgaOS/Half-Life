@@ -71,14 +71,15 @@ static void hlp_world_draw(unsigned first,unsigned count)
          * unit's shifts, each need their own surface state, so draw the batch
          * as one run per kind (page and coarse-block faces, shift 3, fine
          * blocks, ordinary) instead of switching wherever the chain mixes
-         * them; faces keep their order within a kind. */
+         * them; faces keep their order within a kind. Without the depth test
+         * (hlp_paint) the order is what hides a face: it stays. */
         static const uint8_t kind[4]={4,3,2,0},rank[8]={3,4,2,1,0,4,4,4};
         /* Copy the already ordered prefix while checking for a change of
          * order. Keep the queue intact for the uncommon regrouping case. */
         unsigned i=0,last=0;
         for(;i<count;i++){
             const unsigned r=rank[pending_lit[i].on&7u];
-            if(r<last)break;
+            if(r<last&&!hlp_paint)break;
             last=r;lit[i]=pending_lit[i];
         }
         if(i<count){

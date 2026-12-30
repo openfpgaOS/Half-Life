@@ -147,6 +147,18 @@ static int hlp_quick_run(unsigned first,unsigned n,int fresh)
     if(!image)return 0;
     for(unsigned i=0;i<n;i++)kinds|=1u<<(lit[i].on&7u);
     if(kinds&~(1u<<4|1u<<3|1u<<2))return 0;
+    if(hlp_paint&&(kinds&(kinds-1u))){ /* the order stays: one run for each change of kind */
+        for(unsigned i=0,end;i<n;i=end){
+            const unsigned kind=lit[i].on&7u;
+            for(end=i+1u;end<n&&(lit[end].on&7u)==kind;)end++;
+            if(!hlp_quick_run(first+i,end-i,fresh)){
+                if(i)__builtin_trap(); /* only the first can be refused */
+                return 0;
+            }
+            fresh=0;
+        }
+        return 1;
+    }
     const unsigned cull=ofgl_cull_on?((ofgl_cull_face==GL_FRONT)==(ofgl_front_face==GL_CCW)?1u:2u):0u;
     if(hlp_alpha_test&&image->has_alpha)hlp_frame_has_alpha=1;
     if(fresh){
