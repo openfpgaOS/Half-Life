@@ -5103,6 +5103,7 @@ HLP_GL_Init(void *size)
 	hlp_lmwarm_cv = Cvar_Get("gl_pocket_lmwarm", "4096", 0);   /* lightmap atlas rows warmed a frame (0: the old 128) */
 	hlp_lmedge_cv = Cvar_Get("gl_pocket_lmedge", "0", 0);   /* 0: edge-on faces single pass too (1: the old two-pass rule) */
 	hlp_farclip_cv = Cvar_Get("gl_pocket_farclip", "0", 0); /* far clip distance in units (0: the map's) */
+	hlp_lmsmooth_cv = Cvar_Get("gl_pocket_lmsmooth", "1", 0); /* 1: smooth light in the single pass while the texture filter is on */
 	hlp_lightlod_cv = Cvar_Get("gl_pocket_lightlod", "2", 0); /* models under ~96 px lit every other frame (0: every frame) */
 	hlp_weapon_cv = Cvar_Get("gl_pocket_weapon", "1", 0);
 	hlp_clear_cv = Cvar_Get("gl_pocket_clear", "0", 0);
@@ -5283,7 +5284,9 @@ HLP_GL_EndFrame(void)
 		/* "Texture filtering" in the video options, saved with the renderer's settings */
 		static cvar_t *nearest;
 		if (!nearest) nearest = Cvar_Get("gl_texture_nearest", "0", 0);
-		OFQ2_TextureFilter(nearest && nearest->value == 0);
+		const int filter = nearest && nearest->value == 0;
+		OFQ2_TextureFilter(filter);
+		hlp_lm_smooth_look(filter);
 	}
 	if(hlp_draw_index>=0 && OFQ2_Supports(OFQ2_CAP_FLIP)){
 		/* Nothing was drawn (a draw takes the buffer): the engine has such

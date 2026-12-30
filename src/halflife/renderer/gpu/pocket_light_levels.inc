@@ -7,11 +7,11 @@
  * under the face and its level, the cells from the first change on. When the
  * words run out, everything is dropped and collected again.
  */
-#define HLP_LEVEL_SLOT_BITS 9u
+#define HLP_LEVEL_SLOT_BITS 11u
 #define HLP_LEVEL_SLOTS (1u<<HLP_LEVEL_SLOT_BITS)
 #define HLP_LEVEL_PROBES 8u
 #ifndef HLP_LEVEL_WORDS
-#define HLP_LEVEL_WORDS 16384u         /* 64 KB */
+#define HLP_LEVEL_WORDS 49152u         /* 192 KB */
 #endif
 /* id: what the words depend on. The first is a pointer, so never 0; the second
  * names the last whole upload of the lightmap page, a number that a new level

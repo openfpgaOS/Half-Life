@@ -110,6 +110,7 @@ lighting edges moved by one lightmap texel:
 | Default | Effect | Exact value |
 | --- | --- | --- |
 | `gl_pocket_lightmaps 7` | No grazing-angle limit for single-pass lightmaps | `6` |
+| `gl_pocket_lmsmooth 1` | Smooth light in the single pass while the texture filter is on: finer light blocks with blended values | `0` |
 | `gl_pocket_lightmaps 7` | Decals drawn after the lighting; coloured ones from a copy of their texture with the wall's light in it | `8`, or `6` |
 | `gl_pocket_lightmaps 7` | Fences, grates and ladders single pass too, drawn with a hard-edged copy of a texture that was stored at another size | `9`, or `6` |
 | `gl_pocket_lmedge 0` | Edge-on faces single pass too | `1` |

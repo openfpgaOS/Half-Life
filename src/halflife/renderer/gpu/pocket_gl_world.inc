@@ -529,7 +529,7 @@ int HLP_GL_WorldLit(const hlp_lm_face *f)
         return 0;
     }
     const ofgl_tex_t *base=hlp_lm_base;
-    const int own_size=base->w==f->tex_w&&base->h==f->tex_h;
+    const int own_size=!hlp_lm_smooth&&base->w==f->tex_w&&base->h==f->tex_h; /* smooth light: a block for every face */
     float graze=0.0f;
     {
         float far2,h2;

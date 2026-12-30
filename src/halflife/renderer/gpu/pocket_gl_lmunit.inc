@@ -53,6 +53,12 @@
  *    the next batch boundary and rebuilt as their faces are drawn (at most
  *    once in HLP_LM_RESET_FRAMES frames; two passes meanwhile).
  *
+ *    Smooth light (gl_pocket_lmsmooth 1, while the texture filter is on): the
+ *    second pass would blend neighbouring luxels, the unit cannot. So every
+ *    face gets a block, whatever its texture's size, and a cell holds the
+ *    blend of the four luxels around its centre: a luxel of an ordinary
+ *    texture becomes 4 x 4 cells (2 x 2 in a coarse block).
+ *
  * Constants travel as the short-form 0x66 in front of each face's fan (or of
  * each CPU-clipped triangle, whose own rebase is added there).
  *
@@ -90,11 +96,11 @@
 #define HLP_LM_ROWS 4096u
 #define HLP_LM_RECTS 12u
 #define HLP_LM_BLOCK_SHIFT 2u          /* a fine block cell covers 4 x 4 stored texels */
-#define HLP_LM_BLOCKS 2048u            /* faces with a block at a time (72 bytes each, static) */
+#define HLP_LM_BLOCKS 4096u            /* faces with a block at a time (72 bytes each, static) */
 #ifndef HLP_LM_FRAME_CELLS
-#define HLP_LM_FRAME_CELLS 8192u       /* cells built per frame (the first block of a frame always fits) */
+#define HLP_LM_FRAME_CELLS 16384u      /* cells built per frame (the first block of a frame always fits) */
 #endif
-#define HLP_LM_QUIET_FRAMES 4u         /* a style that changes again sooner than this is flickering */
+#define HLP_LM_QUIET_FRAMES (hlp_lm_smooth?12u:4u) /* a style that changes again sooner than this is flickering; smooth cells cost more to fill */
 #define HLP_LM_VOLATILE_FRAMES 32u     /* frames without a change before the fine block returns */
 /* Every address the unit can form must hold a luxel. The unit masks ls and lt
  * to 12 bits and forms (lt << pitch) | ls: with pitch 9 that is 4,096 rows of
@@ -190,7 +196,8 @@ static hlp_lm_block hlp_lm_block_table[HLP_LM_BLOCKS];
 #include "pocket_light_levels.inc"
 /* Picture-changing experiments (default off): atlas warm-up rows per frame,
  * the edge-on rule (gl_pocket_lmedge 0 drops it). */
-static cvar_t *hlp_lmwarm_cv,*hlp_lmedge_cv;
+static cvar_t *hlp_lmwarm_cv,*hlp_lmedge_cv,*hlp_lmsmooth_cv;
+static int hlp_lm_smooth;              /* cells blend luxels (hlp_lm_smooth_look) */
 /* A face seen (nearly) edge-on covers a sliver of pixels whose interpolated
  * texture coordinates run far outside the face: hundreds of texels. The
  * lightmap pass tolerates that (its own coordinate wraps inside the page); the
@@ -460,7 +467,7 @@ static __attribute__((noinline)) void hlp_lm_cell(hlp_lm_rec *r,const hlp_lm_fac
         r->w=(uint16_t)(f->ext_s/16+1);r->h=(uint16_t)(f->ext_t/16+1);
         return;
     }
-    unsigned slot=(unsigned)((((uintptr_t)f->key>>3)*2654435761u)>>21)&(HLP_LM_BLOCKS-1u);
+    unsigned slot=(unsigned)((((uintptr_t)f->key>>3)*2654435761u)>>20)&(HLP_LM_BLOCKS-1u);
     for(unsigned n=0;n<16;n++,slot=(slot+1u)&(HLP_LM_BLOCKS-1u)){
         const hlp_lm_block *b=&hlp_lm_block_table[slot];
         if(b->key!=f->key)continue;
@@ -482,6 +489,24 @@ static __attribute__((noinline)) void hlp_lm_cell_label(const hlp_lm_rec *r)
     HLP_GPU_LightmapTag(0xde000000u|(r->w&&r->h?0x800000u|(uint32_t)(r->w-1u)|((uint32_t)(r->h-1u)<<9):0u));
 }
 #endif
+/* Smooth light: the luxels on both sides of a place (0.5: the middle of the first
+ * of n), with the second one's part in eighths. */
+static inline void hlp_lm_between(float at,int n,uint8_t *first,uint8_t *part)
+{
+    int e=(int)floorf((at-0.5f)*8.0f+0.5f);
+    if(e<0)e=0;
+    if(e>(n-1)*8)e=(n-1)*8;
+    *first=(uint8_t)(e>>3);*part=(uint8_t)(e&7);
+}
+/* The light is smooth while the texture filter is on: every block is made anew
+ * when that changes (hlp_lm_rescale). */
+static void hlp_lm_smooth_look(int filter)
+{
+    const int on=filter&&!(hlp_lmsmooth_cv&&hlp_lmsmooth_cv->value==0.0f);
+    if(on==hlp_lm_smooth)return;
+    hlp_lm_smooth=on;
+    if(hlp_lm.pages)hlp_lm.rescale=1;
+}
 /* Fill and send one grid of a face's block. Cell (i, j) covers the stored
  * texels [u0 + c i, u0 + c i + c) x [v0 + c j, v0 + c j + c), c = 1 << shift,
  * and holds the page luxel under its centre, clamped to the face's own luxels. */
@@ -500,7 +525,7 @@ static __attribute__((noinline)) void hlp_lm_block_fill(const hlp_lm_grid *b,con
      * for, the cell size and the light. A moving light never comes back, and a
      * light that stays the same needs no second filling. */
     int known=0;
-    const uint32_t id[HLP_LEVEL_ID]={(uint32_t)(uintptr_t)f->key,page->lm_gen,f->light_sig,(uint32_t)b->bw<<16|b->bh,b->shift,pass,1u};
+    const uint32_t id[HLP_LEVEL_ID]={(uint32_t)(uintptr_t)f->key,page->lm_gen,f->light_sig,(uint32_t)b->bw<<16|b->bh,b->shift,pass,1u+(unsigned)hlp_lm_smooth};
     uint32_t *keep=f->moving||!changes||!hlp_short(4)?NULL:hlp_level_find(id,words*b->h,&known);
     if(known){
         for(unsigned j=0;j<b->h;j++,to+=2u*HLP_LM_PITCH,keep+=words)HLP_GPU_FastUpload(to,keep,b->w*2u,0);
@@ -515,26 +540,56 @@ static __attribute__((noinline)) void hlp_lm_block_fill(const hlp_lm_grid *b,con
     const float sx=(float)f->tex_w/(float)base->w,sy=(float)f->tex_h/(float)base->h;
     const float half=(float)(1u<<b->shift)*0.5f;
     const int smax=f->ext_s/16+1,tmax=f->ext_t/16+1;
-    uint8_t col[HLP_LM_PITCH];
+    uint8_t col[HLP_LM_PITCH],part[HLP_LM_PITCH]; /* smooth: the luxel in front of the cell, and how many eighths of the next one */
+    uint32_t mix[HLP_LM_PAGE+1u][2];   /* smooth: a row between two rows of luxels; red and blue, green */
     uint16_t lux[HLP_LM_PAGE];         /* the luxels of one row, premultiplied */
     int row=-1;
     for(unsigned i=0;i<b->w;i++){
-        int l=(int)floorf((((float)(b->u0+(int)(i<<b->shift))+half)*sx-(float)f->mins_s+8.0f)*(1.0f/16.0f));
-        if(l<0)l=0;if(l>=smax)l=smax-1;
+        const float at=(((float)(b->u0+(int)(i<<b->shift))+half)*sx-(float)f->mins_s+8.0f)*(1.0f/16.0f);
+        if(hlp_lm_smooth){hlp_lm_between(at,smax,&col[i],&part[i]);continue;}
+        int l=(int)floorf(at);
+        if(l<0)l=0;
+        if(l>=smax)l=smax-1;
         col[i]=(uint8_t)((unsigned)(f->light_s+l)&(HLP_LM_PAGE-1u));
     }
     const unsigned first=col[0],last=col[b->w-1u]; /* they only grow */
     uint16_t *cells=hlp_lm_rows;
     for(unsigned j=0;j<b->h;j++){
-        int l=(int)floorf((((float)(b->v0+(int)(j<<b->shift))+half)*sy-(float)f->mins_t+8.0f)*(1.0f/16.0f));
-        if(l<0)l=0;if(l>=tmax)l=tmax-1;
-        if(l!=row){
-            unsigned y=(unsigned)(f->light_t+l);
-            if(y>=HLP_LM_PAGE)y=HLP_LM_PAGE-1u;
-            const uint16_t *src=page->texels+(size_t)y*HLP_LM_PAGE;
-            for(unsigned x=first;x<=last;x++)lux[x]=hlp_lm_premultiply(src[x],m,g);
-            for(unsigned i=0;i<b->w;i++)hlp_lm_rows[i]=lux[col[i]];
-            row=l;
+        const float at=(((float)(b->v0+(int)(j<<b->shift))+half)*sy-(float)f->mins_t+8.0f)*(1.0f/16.0f);
+        if(hlp_lm_smooth){
+            uint8_t y,ty;
+            hlp_lm_between(at,tmax,&y,&ty);
+            if(row!=(y<<3|ty)){
+                row=y<<3|ty;
+                const uint16_t *src=page->texels+(size_t)((unsigned)(f->light_t+y)&(HLP_LM_PAGE-1u))*HLP_LM_PAGE+f->light_s;
+                const uint16_t *next=ty?src+HLP_LM_PAGE:src;
+                for(int x=first;x<=(int)last+1&&x<smax;x++){
+                    /* blended after the scaling, so that even light has the
+                     * same value as in the plain cells; in eighths */
+                    const uint32_t p=hlp_lm_premultiply(src[x],m,g),q=ty?hlp_lm_premultiply(next[x],m,g):p;
+                    mix[x][0]=((p&0xf800u)<<5|(p&31u))*(8u-ty)+((q&0xf800u)<<5|(q&31u))*ty;
+                    mix[x][1]=(p>>5&63u)*(8u-ty)+(q>>5&63u)*ty;
+                }
+                mix[smax][0]=mix[smax-1][0];mix[smax][1]=mix[smax-1][1]; /* read with part 0 */
+                for(unsigned i=0;i<b->w;i++){
+                    const uint32_t *p=mix[col[i]],u=part[i];
+                    /* the borrows of the packed difference cancel in the sum */
+                    const uint32_t rb=p[0]*8u+(p[2]-p[0])*u+0x00200020u,gg=p[1]*8u+(p[3]-p[1])*u+32u;
+                    hlp_lm_rows[i]=(uint16_t)((rb>>11&0xf800u)|(gg>>1&0x07e0u)|(rb>>6&31u));
+                }
+            }
+        }else{
+            int l=(int)floorf(at);
+            if(l<0)l=0;
+            if(l>=tmax)l=tmax-1;
+            if(l!=row){
+                unsigned y=(unsigned)(f->light_t+l);
+                if(y>=HLP_LM_PAGE)y=HLP_LM_PAGE-1u;
+                const uint16_t *src=page->texels+(size_t)y*HLP_LM_PAGE;
+                for(unsigned x=first;x<=last;x++)lux[x]=hlp_lm_premultiply(src[x],m,g);
+                for(unsigned i=0;i<b->w;i++)hlp_lm_rows[i]=lux[col[i]];
+                row=l;
+            }
         }
 #ifdef HLP_CHECK_WORK
         if(known){
@@ -581,7 +636,7 @@ static __attribute__((noinline)) const hlp_lm_grid *hlp_lm_block_get(const hlp_l
     if(!hlp_lm.arena_rows||(hlp_light_cv&&hlp_light_cv->value==3.0f))return NULL;
     hlp_lm_refused=9;
     if(hlp_lm.frame!=hlp_texture_frame){hlp_lm.frame=hlp_texture_frame;hlp_lm.frame_cells=0;}
-    unsigned slot=(unsigned)((((uintptr_t)f->key>>3)*2654435761u)>>21)&(HLP_LM_BLOCKS-1u);
+    unsigned slot=(unsigned)((((uintptr_t)f->key>>3)*2654435761u)>>20)&(HLP_LM_BLOCKS-1u);
     hlp_lm_block *b=NULL;
     for(unsigned n=0;n<16;n++,slot=(slot+1u)&(HLP_LM_BLOCKS-1u)){
         if(hlp_lm_block_table[slot].key==f->key||!hlp_lm_block_table[slot].key){b=&hlp_lm_block_table[slot];break;}
@@ -625,9 +680,10 @@ static __attribute__((noinline)) const hlp_lm_grid *hlp_lm_block_get(const hlp_l
     if((b->built&(1u<<want))&&(want||b->fine_sig==f->light_sig))return g;
     if(!g->placed){
         /* Coarse cells must stay narrower than a luxel: 16 stored texels of an
-         * enlarged texture, 8 of a reduced one. */
+         * enlarged texture, 8 of a reduced one. Smooth light needs two to a
+         * luxel, and takes no more than that when the rows are running out. */
         const int reduced=base->w<f->tex_w||base->h<f->tex_h;
-        if(!hlp_lm_grid_place(g,want?(reduced?3u:4u):HLP_LM_BLOCK_SHIFT,f,base))return NULL;
+        if(!hlp_lm_grid_place(g,want?(reduced||hlp_lm_smooth?3u:4u):hlp_lm_smooth&&hlp_lm.shelf_y>hlp_lm.arena_rows*5u/8u?3u:HLP_LM_BLOCK_SHIFT,f,base))return NULL;
     }
     if(hlp_lm.frame_cells&&hlp_lm.frame_cells+(unsigned)g->w*g->h>HLP_LM_FRAME_CELLS)return NULL;
     hlp_lm_block_fill(g,f,base,page,b->built&HLP_LM_CHANGES);
