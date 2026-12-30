@@ -270,6 +270,24 @@ the saved profile. Objects, maps and ELFs stay under `build/pgo`, so the
 normal build is unaffected. `PGO=generate|use` on `make elf` selects the
 modes directly (`port.mk`).
 
+`pgo-profile.tar.xz` is the profile of the renderer at the commit before the
+one that added it. With it, that source gives the tested ELF (SHA-256
+`f0b42765...edae7`) without training:
+
+```sh
+mkdir -p build/pgo && tar -C build/pgo -xJf src/halflife/pgo-profile.tar.xz
+python3 tools/pgo.py build
+```
+
+GCC's checksums include the full path of the sources, so the profile fits only
+a checkout at `/home/alberto/Repos/openfpga-hlspeed/w`. A checkout elsewhere can
+be put there for the build:
+
+```sh
+P=/home/alberto/Repos/openfpga-hlspeed/w   # an existing, empty folder will do
+unshare -rm sh -c "mount --bind $PWD $P && cd $P && python3 tools/pgo.py build"
+```
+
 - **Training:** `PGO=generate` adds `-fprofile-generate
   -fprofile-info-section`. Nothing is registered at start-up.
   `platform/pgo_dump.c` serializes the counters at exit with libgcov's
