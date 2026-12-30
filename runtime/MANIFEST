@@ -1,24 +1,62 @@
-# Pocket release 2026-12-12, SDK 1.0.0 (openfpgaOS core 1.0.0, OS 1.0.0).
-# pocket/os.bin is the OS 1.0.0 kernel (sha256 519242ad). All three images
-# run CPU, GPU and SDRAM at 95 MHz, pass every timing check, and carry the
-# boot code of the same firmware link (firmware.mif 6d770f95); pair them only
-# with this os.bin. Each is the optimized CPU/GPU profile with the cached
-# audio mixer (OSxx_OPTIMIZED=1 AUDIO_BANK=1):
-# os20: seed 77, setup +0.028 ns, worst hold +0.025 ns.
-# os25: seed 14, setup +0.115 ns, worst hold +0.025 ns.
-# os30: seed 46, setup +0.070 ns, worst hold +0.021 ns.
+# Pocket release 2026-12-29 (openfpgaOS core 1.2.0, OS 1.2.0):
+# pocket/os.bin, ap_core.sof (os25) and these images. The boot code in the images
+# is that of 1.1.2; it runs every os.bin with the same link id (c0e98ace).
+# os20: CPU/memory 95/158.3 MHz, seed 67, setup +0.045 ns, worst hold +0.022 ns
+# os25: CPU/memory 100/160 MHz, seed 37, setup +0.008 ns, worst hold +0.092 ns
+# os30: CPU/memory 95/158.3 MHz, seed 1, setup +0.174 ns, worst hold +0.018 ns
+# os20, os25: the files of 1.1.2, unchanged.
+# os30: new, one image for Quake II, Half-Life and SM64: the see-through surfaces of
+# the former Quake II image, bilinear texture filter with dithering, keyboard and
+# mouse at the dock; VGA and one PlayStation pad or PS/2 on the Analogizer.
+# The logic passes every timing check. The memory pins do not on paper: their clock
+# phase was measured on one Pocket at 158.3 MHz and is carried over to 160 MHz.
+# loader.bin unchanged. Other entries keep their prior provenance; images not
+# listed here predate this kernel. Earlier notes below describe earlier images.
+# Pocket release 2026-12-29 (openfpgaOS core 1.1.2, OS 1.1.2):
+# pocket/os.bin, ap_core.sof (os25) and these images. They carry the boot code from
+# the same firmware build as os.bin; pair them only with each other.
+# os20: CPU/memory 95/158.3 MHz, seed 67, setup +0.045 ns, worst hold +0.022 ns
+# os25: CPU/memory 100/160 MHz, seed 37, setup +0.008 ns, worst hold +0.092 ns
+# os30: CPU/memory 95/158.3 MHz, seed 6, setup +0.085 ns, worst hold +0.045 ns
+# The images are the layouts of 1.1.1 with a new boot ROM and nothing else changed.
+# They refuse an os.bin that does not belong to them.
+# The logic passes every timing check. The memory pins do not on paper: their clock
+# phase was measured on one Pocket at 158.3 MHz and is carried over to 160 MHz.
+# loader.bin unchanged. Other entries keep their prior provenance; images not
+# listed here predate this kernel. Earlier notes below describe earlier images.
+# Pocket release 2026-12-28 (openfpgaOS core 1.1.1, OS 1.1.1):
+# pocket/os.bin, ap_core.sof (os25) and these images. They carry the boot code from
+# the same firmware build as os.bin; pair them only with each other.
+# os20: CPU/memory 95/158.3 MHz, seed 67, setup +0.045 ns, worst hold +0.022 ns
+# os25: CPU/memory 100/160 MHz, seed 37, setup +0.008 ns, worst hold +0.092 ns
+# os30: CPU/memory 95/158.3 MHz, seed 6, setup +0.085 ns, worst hold +0.045 ns
+# The logic passes every timing check. The memory pins do not on paper: their clock
+# phase was measured on one Pocket at 158.3 MHz and is carried over to 160 MHz.
+# loader.bin unchanged. Other entries keep their prior provenance; images not
+# listed here predate this kernel. Earlier notes below describe earlier images.
+# Pocket release 2026-12-26, SDK 1.1.0 (openfpgaOS core 1.1.0, OS 1.1.0).
+# pocket/os.bin is the OS 1.1.0 kernel (sha256 1eb00b5b). All three images
+# run CPU and GPU at 95 MHz and SDRAM at 142.5 MHz and carry the boot code of
+# the same firmware link (firmware.mif b908a32d plus the SDRAM clock word);
+# pair them only with this os.bin. Built with OSxx_OPTIMIZED=1 AUDIO_BANK=1
+# FASTPATH=1 SDRAM_142=1. All paths inside the FPGA pass timing:
+# os20: seed 31, setup +0.017 ns, worst hold +0.038 ns.
+# os25: seed 31, setup +0.173 ns, worst hold +0.015 ns.
+# os30: seed 1, setup +0.135 ns, worst hold +0.094 ns.
+# The SDRAM pins cannot be signed off on paper at 142.5 MHz; clock phase and
+# read point come from a 30 minute test on one Pocket.
 # ap_core.sof is the os25 fit. loader.bin and bank.ofsf unchanged. MiSTer
 # entries are unchanged from SDK 0.9.10 and retain their prior provenance.
 # openfpgaOS runtime publish manifest — written by 'make sdk'.
 # Consumers (platforms/<t>/image.sh) verify staged artifacts against
 # these md5s; a mismatch means a hand-mixed runtime set, which boots
-# into undefined behaviour.  source: openfpgaOS 07c39cc (core 1.0.0)
+# into undefined behaviour.  source: openfpgaOS core 1.1.0
 769c01d5b16c190a9d7745264e5072e4  ./bank.ofsf
 2e5435c21ecd8f018f40b3e9acc927b9  ./mister/openfpgaOS.rbf
 198dc5b243f94e8b47b81bdf4390c477  ./mister/os.bin
-fefa843d135f27890a7c7bcbae607101  ./pocket/ap_core.sof
+c65c24df2166781b365f31bce237d3f3  ./pocket/ap_core.sof
 48c625e82daf68d14680893ac8cb27af  ./pocket/loader.bin
-4a47852ad32e9b314225176b407b1cc1  ./pocket/os20.rbf_r
-fa4544c7928e9ca2b6db0280f174e2a5  ./pocket/os25.rbf_r
-6039fdfd079b018f60dcf0d75b0dda99  ./pocket/os30.rbf_r
-069d5ad5ca01dbdb2e2a61deb301d085  ./pocket/os.bin
+d0513baea5f27822a886863bd99288a6  ./pocket/os.bin
+56fec46d49977f1243afa85cd1534ed8  ./pocket/os20.rbf_r
+453d38bc9254c579fccd06a6884fcf8f  ./pocket/os25.rbf_r
+ea1a0a3e4474a232788bfb9afa627de0  ./pocket/os30.rbf_r

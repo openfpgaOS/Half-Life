@@ -113,11 +113,58 @@ TIMING_ONLY = {
     # AUDIO_BANK=1: each mixer voice keeps one 32-byte line of immutable PCM;
     # the same samples, read from SDRAM less often.
     "INCLUDE_AUDIO_MIXER_BANK",
+    # FASTPATH=1 (core 1.1.0, fastpath/fastpath.mk): shorter CPU, SDRAM and
+    # texture memory paths and a GPU that waits less, with the same pixels;
+    # openfpgaCore checks the GPU with gpu-fastpath-os30.
+    "INCLUDE_FASTPATH", "INCLUDE_SDRAM_OVERLAP", "INCLUDE_CPU_PORT2", "INCLUDE_SDRAM_FASTCMD",
+    "INCLUDE_LINE_WRAP", "INCLUDE_DATA_NO_RESET", "INCLUDE_GPU_STALL_REGS", "INCLUDE_SHORT_PATHS",
+    "INCLUDE_SHORT_PATHS2", "INCLUDE_SDRAM_TIMING", "INCLUDE_LEAN_QUEUES", "INCLUDE_LEAN_CDC",
+    "INCLUDE_LEAN_INPUT", "INCLUDE_IO_POST", "INCLUDE_RING_PUSH", "INCLUDE_WR_TRIM",
+    "INCLUDE_SDRAM_WRITE_PIPE", "OS30_CPU_IDS", "GPU_WQ_ENTRIES=32", "INCLUDE_GPU_WQ_YIELD",
+    "INCLUDE_GPU_FASTPATH", "INCLUDE_RC_QUICK_CLEAR", "INCLUDE_RC_EARLY_FILL", "INCLUDE_RC_READ_FIRST",
+    "INCLUDE_GPU_READ_PASS", "INCLUDE_TEX_FAST_START", "INCLUDE_TEX_FAST_DATA", "INCLUDE_TEX_QUEUE_DEEP",
+    "INCLUDE_GEOM_PIPE", "INCLUDE_VTX_THROUGH", "INCLUDE_DERIVE_PIPELINE", "INCLUDE_TRI_EARLY",
+    "INCLUDE_SPAN_EARLY", "INCLUDE_EW_SKIP_ZEROS", "INCLUDE_EW_EARLY", "INCLUDE_PERSP_PAIR",
+    # SDRAM_142=1: SDRAM at 142.5 MHz.
+    "INCLUDE_SDRAM_SHORT", "INCLUDE_SDRAM_SHORT2", "INCLUDE_SCAN_CALC_PIPE", "INCLUDE_RC_FIRST_LEN",
+    "OS30_FIT_MARGIN_PS=300",
+    # SDRAM_158=1 (core 1.1.1): SDRAM at 158.3 MHz with fewer waiting clocks.
+    "INCLUDE_OS30_SDRAM_FAST", "INCLUDE_SDRAM_EXACT", "INCLUDE_SDRAM_RATIO", "INCLUDE_SDRAM_REF_WAIT",
+    "INCLUDE_SDRAM_SHORT3", "INCLUDE_SDRAM_SHORT4", "SDRAM_FRAME_CLK", "SDRAM_RATIO_5_3", "SDRAM_TRAS=8",
+    "SDRAM_TRFC=13", "OS30_SDRAM_FAST_CLKOUT", "OS30_SDRAM_FAST_MHZ=158", "OS30_SDRAM_FAST_PHASE_PS=4342",
+    "OS30_SDRAM_FAST_RD_HALF=2", "OS30_DQ_DDIO_H_FALSE_PATH", "OS30_MIXER_GXM_MULTICYCLE",
+    "OS30_PERIPH_RD_MULTICYCLE", "OS30_FIT_HOLD_PS=60",
+    # GPU_FLOW=1 (core 1.1.1): rows and triangles overlap, geometry is read
+    # ahead; the same pixels, checked in openfpgaCore with gpu-flow-os30.
+    "INCLUDE_BLEND_AHEAD", "INCLUDE_CB_WINDOW4", "INCLUDE_GEOM_SHORT", "INCLUDE_LIGHT_CLAMP",
+    "INCLUDE_PIPE_LEAN", "INCLUDE_RC_FILL_WRAP", "INCLUDE_RC_LARGE_CLEAR", "INCLUDE_RC_WB_BUFFER",
+    "INCLUDE_ROW_FLOW", "INCLUDE_SPAN_QUICK", "INCLUDE_TEX_B_FIRST", "INCLUDE_TEX_HUM",
+    "INCLUDE_TRI_AHEAD", "INCLUDE_TRI_LEAN", "INCLUDE_WQ_LINES", "INCLUDE_WRITE_FLOW",
+    "INCLUDE_WR_OVERLAP", "INCLUDE_ZWO_LOOKAHEAD", "INCLUDE_Z_HALF_SAMPLE", "INCLUDE_Z_SOURCE_FLOW",
+    "INCLUDE_Z_TURN",
+    # The dithered texture filter is off until a program sets its register
+    # bit. The game does; the model ignores the bit and draws without it.
+    "INCLUDE_TEX_DITHER", "TEX_DITHER_4X4", "TEX_DITHER_MAG", "INCLUDE_TEX_PALETTE",
+    # TEX_BILINEAR=1 (core 1.2.0): the same register bit switches on a bilinear
+    # filter and the dithering of shaded colours instead. With the bit off the
+    # pixels are the same; openfpgaCore checks that with gpu-bilinear-os30.
+    "INCLUDE_TEX_BILINEAR", "INCLUDE_OUT_DITHER",
+    # BLEND_FLOW=1: see-through surfaces in less time, the same pixels, checked
+    # in openfpgaCore with gpu-blend-flow-os30.
+    "INCLUDE_BLEND_EARLY", "INCLUDE_BLEND_PASS", "INCLUDE_BLEND_PREFINISH", "INCLUDE_BLEND_RESTART",
+    "INCLUDE_BLEND_READAHEAD", "BLEND_NO_WAITLOOK", "INCLUDE_TIMING_158", "OS30_FIT_MARGIN_PS=500",
+    "OS30_FIT_HOLD_PS=180",
+    # DOCK_INPUT=1: the controller words wait in a memory instead of registers.
+    "INCLUDE_PAD_MEM",
+    # Commands a program has to ask for, and Half-Life does not: depth clears
+    # marked as GPU only, and the constant screen tint.
+    "INCLUDE_RC_FAST_CLEAR", "INCLUDE_SCREEN_TINT",
 }
 # Hardware the model has no counterpart for and the guest cannot observe
 # through it: the UART (GC_NO_UART removes it), the SM64 raw-LOAD alias view
 # (GC_NO_ALIAS), sysreg diagnostic words (EXCLUDE_SYSREG_DIAG_READBACK).
-NOT_OBSERVABLE = {"GC_NO_UART", "GC_NO_ALIAS", "EXCLUDE_SYSREG_DIAG_READBACK"}
+# PS/2 ports of the Analogizer: only the kernel reads them.
+NOT_OBSERVABLE = {"GC_NO_UART", "GC_NO_ALIAS", "EXCLUDE_SYSREG_DIAG_READBACK", "INCLUDE_ANALOGIZER_PS2"}
 # Clock selection: caps->cpu_freq_hz (core_top.v CLK_HZ). The modelled clock
 # and timer tick stay the measurement model's.
 CLOCKS = {"INCLUDE_OS30_SDRAM166": 83_000_000, "INCLUDE_CLK90": 90_000_000,
@@ -134,7 +181,7 @@ FORBIDDEN = {"INCLUDE_PARAM_TRI", "INCLUDE_PARAM_TRI_RECS", "INCLUDE_COMBINE", "
 MAPPED = {"INCLUDE_HLP_FRAGMENT", "INCLUDE_HLP_ALPHA", "INCLUDE_HLP_WIDE", "INCLUDE_HLP_POLYGON_OFFSET",
           "INCLUDE_HLP_FETCH", "INCLUDE_TEX_MEM", "EXCLUDE_GPU_PARAM_SPAN_LIST", "INCLUDE_COMPACT_SPAN",
           "INCLUDE_COLUMN_LIST", "INCLUDE_PALETTE", "INCLUDE_TRANSLUC", "INCLUDE_PARAM_SPAN_Q29",
-          "INCLUDE_ANALOGIZER", "INCLUDE_LINK", "GC_NO_MIRROR", "GC_TRUECOLOR_ONLY", "OS30_SHADER", *GC_MODEL}
+          "INCLUDE_ANALOGIZER", "INCLUDE_ANALOGIZER_VGA", "INCLUDE_LINK", "GC_NO_MIRROR", "GC_TRUECOLOR_ONLY", "OS30_SHADER", *GC_MODEL}
 # gpu_config_t switches for parameters a core leaves out (gpu_core.v drains
 # those commands as CMDCLS_NONE).
 ABSENT = {"INCLUDE_COMPACT_SPAN": "HLP_QSIM_CORE_NO_COMPACT_SPAN",
@@ -153,6 +200,7 @@ CAPS_RULES_SHA256 = {
                              "3eb41ae4150411fb056707f379191af727eff380b27992a8984442a83597b461"),
     "FEAT_LINK": ("302311926120a6d307b71d3dcd1cbdd770b533c8934d604eba8468e67a7ce397",),
     "periph_parameters": ("86d275a598e1cb3022877876ddf0886bf79340190e7c1df8dcfddf15e20a0002",
+                          "185f522c29276fa895d17437fa93a7cb480c2121efbc409b408b1f8552c11753",
                           "55ec3fb3edb21f2e7468aa0eaa01452ff58e12c5dce00cbf661f619254b0746f"),
 }
 
@@ -192,7 +240,7 @@ def core_hw_features(macros):
         ("INCLUDE_PARAM_SPAN_Q29" in m, 0x0004_0000),          # bit 18
         (True, 0x0000_0340),                                   # MIDI, FPU, save slots
         ("INCLUDE_LINK" in m, 0x0000_0004),                    # bit 2
-        ("INCLUDE_ANALOGIZER" in m, 0x0000_0008),              # bit 3
+        (bool(m & {"INCLUDE_ANALOGIZER", "INCLUDE_ANALOGIZER_VGA"}), 0x0000_0008),              # bit 3
         ("INCLUDE_HW_MIXER" in m, 0x0000_0002),                # bit 1
         ("INCLUDE_PARAM_TRI" in m, 0x0008_0000),               # bit 19
         ("INCLUDE_VERT_TRI" in m, 0x0010_0000),                # bit 20

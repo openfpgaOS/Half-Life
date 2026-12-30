@@ -21,7 +21,7 @@ STAGING_NOTES = {"README.txt", "LOCAL-GAME-DATA.txt"}
 
 def is_payload(name):
     return (name.startswith((CORE + "/", "Assets/halflife/")) or
-            name == "Platforms/halflife.json") and Path(name).suffix.lower() != ".sav"
+            name in ("Platforms/halflife.json", "Platforms/_images/halflife.bin")) and Path(name).suffix.lower() != ".sav"
 
 
 def digest(path):

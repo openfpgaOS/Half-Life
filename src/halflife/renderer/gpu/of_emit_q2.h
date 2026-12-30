@@ -327,6 +327,8 @@ extern unsigned hlp_model_stage_depth,hlp_model_drains;
 /* 1 if the GPU has dedicated fast texture memory (CRAM); 0 = SDRAM-only, where
  * GPU textures consume the app heap in place. */
 int OFQ2_HasFastTexMem(void);
+/* Dithered texture filter for the 3D view; waits for the GPU on a change. */
+void OFQ2_TextureFilter(int on);
 
 void OFQ2_BindFramebuffer(uint8_t *fb, int stride);
 void OFQ2_Kick(void);
@@ -487,6 +489,8 @@ int OFQ2_DrawVertTriRGB(const int16_t x[3], const int16_t y[3],
  * depth buffer. */
 #define OFQ2_CLEAR_GPU_ONLY 0x100u
 void OFQ2_ClearRect(uint8_t *dst, int stride, int w, int h, uint32_t color);
+/* The whole depth buffer, rows without gaps. cpu: the CPU reads it as well. */
+void OFQ2_ClearDepth(uint8_t *dst, int stride, int h, int cpu);
 int HLP_GPU_Clear565(uint8_t *dst,int stride,int width,int height,uint16_t color);
 
 /* Upload a 64x256 colormap (16 KB) into GPU palookup slot 0-15 so span

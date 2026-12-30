@@ -140,7 +140,8 @@ static hlp_studio_lod_data *HLP_StudioLODSelect(void)
         radius+=r*r;span=Q_max(span,seq->bbmax[k]-seq->bbmin[k]);
     }
     depth-=sqrtf(radius);
-    float focal=fabsf(RI.projectionMatrix[0][0])*(float)RI.rvp.viewport[2]*0.5f;
+    /* The same models at every resolution, as at 320x240. */
+    float focal=fabsf(RI.projectionMatrix[0][0])*(float)RI.rvp.viewport[2]*0.5f*(320.0f/gpGlobals->width);
     /* Hysteresis is indexed by entity identity, not frame parity. Switching
      * to finer geometry is immediate; reducing detail needs a 12.5% margin. */
     unsigned index=(unsigned)RI.currententity->index&127u;

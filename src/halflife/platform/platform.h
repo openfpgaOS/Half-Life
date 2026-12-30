@@ -4,6 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* The start-up picture and the software renderer; the GPU renderer has more (xash/video.c). */
 #define HLP_WIDTH 320
 #define HLP_HEIGHT 240
 #define HLP_AUDIO_RATE 48000
@@ -70,12 +71,22 @@ int hlp_audio_queue_pump(hlp_audio_queue *queue, unsigned free_frames,
 
 int hlp_init(void);
 /* Start-up picture. Boot messages go to the terminal underneath it. */
-void hlp_splash_draw(uint16_t *pixels, unsigned stride_pixels);
+void hlp_splash_draw(uint16_t *pixels, unsigned stride_pixels, unsigned width, unsigned height);
 void hlp_boot_screen(int splash);   /* 1: start-up picture, 0: the terminal */
 void hlp_boot_done(void);           /* the game has drawn its first frame */
 uint16_t *hlp_video_lock(void);
 void hlp_video_present(void);
 void hlp_poll_input(hlp_input *out, int menu);
+/* Keyboard and mouse at the dock, as of the last hlp_poll_input: USB HID
+ * usages as a bit map, modifiers and mouse buttons as in the HID reports.
+ * Edges (pressed, released) and movement are given once. All zero when nothing is connected. */
+typedef struct {
+    uint32_t pressed[8], released[8];
+    unsigned modifiers;
+    unsigned buttons, buttons_pressed;
+    int dx, dy;
+} hlp_desk;
+void hlp_poll_desk(hlp_desk *out);
 uint64_t hlp_time_us(void);
 void hlp_sleep_ms(unsigned milliseconds);
 int hlp_audio_pump(hlp_mix_fn mix, void *context);

@@ -64,7 +64,8 @@ def main():
     test_fpga = args.core.resolve() / "src/fpga"
     inputs = [test_fpga / "test" / n for n in ("tb_gpu.v", "altsyncram_stub.v", "tb_gpu_acceptance_main.cpp", "doom_capture_replay.h")]
     # Newer acceptance benches include the os30 truecolor blend checks (GPU_TEST_TRUECOLOR).
-    inputs += [p for p in (test_fpga / "test/gpu_os30_blend.h",) if p.is_file()]
+    inputs += [p for p in (test_fpga / "test" / n for n in ("gpu_os30_blend.h", "gpu_rc_fast_clear.h", "gpu_flow_commands.h"))
+               if p.is_file()]
     if project:
         inputs += core_profile.gpu_sources(project)
         inputs += [ROOT/"src/halflife/tests/gpu_fast_texture.vh", *profile_files]
@@ -119,6 +120,10 @@ def main():
     # OS30_SHADER cores: every 0x69 program form against the model as well
     # (src/halflife/tests/gpu_triangles_rtl.cpp shader_cases).
     if args.fragments and "OS30_SHADER" in core_macros: macros.append("HLP_RTL_SHADER")
+    if "INCLUDE_SCREEN_TINT" in core_macros:macros.append("HLP_RTL_SCREEN_TINT")
+    for macro, define in (("INCLUDE_LIGHT_CLAMP", "GPU_TEST_LIGHT_CLAMP"), ("INCLUDE_GEOM_SHORT", "GPU_TEST_FLOW"),
+                        ("INCLUDE_RC_LARGE_CLEAR", "GPU_TEST_LARGE_CLEAR")):
+        if macro in core_macros: macros.append(define)
     params = dict(INCLUDE_COMPACT_SPAN=0, INCLUDE_COLUMN_LIST=0, GPU_EW_PARALLEL_DIVS=0,
                   INCLUDE_PARAM_TRI=0, INCLUDE_VERT_TRI=1, INCLUDE_PARAM_TRI_RECS=0,
                   GPU_Z_READ_WINDOW=4, GPU_CB_READ_WINDOW=2, INCLUDE_DIRECT_COLOR=1, INCLUDE_COMBINE=1,
@@ -198,7 +203,8 @@ end
                       INCLUDE_GPU_XFORM_MAC=int("EXCLUDE_GPU_XFORM_MAC" not in core_macros),
                       INCLUDE_PARAM_SPAN_LIST=int("EXCLUDE_GPU_PARAM_SPAN_LIST" not in core_macros),
                       GPU_Z_READ_WINDOW=8 if "INCLUDE_Z_WINDOW8" in core_macros else 4,
-                      GPU_CB_READ_WINDOW=2 if "INCLUDE_CB_WINDOW2" in core_macros else 4,
+                      GPU_CB_READ_WINDOW=2 if "INCLUDE_CB_WINDOW2" in core_macros and
+                      "INCLUDE_CB_WINDOW4" not in core_macros else 4,
                       GPU_WRITE_COMBINE=int("INCLUDE_GPU_RENDER_CACHE" not in core_macros),
                       INCLUDE_CPU_RING=int("INCLUDE_CPU_RING" in core_macros),
                       INCLUDE_COMMAND_DMA=int("EXCLUDE_GPU_COMMAND_DMA" not in core_macros))

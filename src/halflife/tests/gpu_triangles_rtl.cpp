@@ -50,7 +50,14 @@ static void triangle_case(int variant,int fragment=-1,int alpha=-1,bool fast=fal
         uint32_t lut[512];hlp_fragment_fog_table(lut,fogmode,0.05f,0,96,1);
         for(unsigned i=0;i<512;i+=32){std::vector<uint32_t> words{i};words.insert(words.end(),lut+i,lut+i+32);submit(HLP_FRAGMENT_TABLE,words);}
         unsigned vertex_alpha=alpha<16?143:(alpha<32?0:255);
-        submit(HLP_FRAGMENT_STATE,{HLP_FRAGMENT_ENABLE|HLP_FRAGMENT_FOG|(depth<<3)|blend|(vertex_alpha<<8),
+        // The renderer never sets the fog bit on a core that has the screen
+        // tint in its place (of_emit_q2.c, hlp_fragment_control_mask).
+        #ifdef HLP_RTL_SCREEN_TINT
+        const uint32_t fog_bit=0;
+        #else
+        const uint32_t fog_bit=HLP_FRAGMENT_FOG;
+        #endif
+        submit(HLP_FRAGMENT_STATE,{HLP_FRAGMENT_ENABLE|fog_bit|(depth<<3)|blend|(vertex_alpha<<8),
             (23u*256/3)|((47u*256/5)<<16),17u*256/2});
         submit(0x62,{uint32_t(fragment&1?65536:-65536)});
     }

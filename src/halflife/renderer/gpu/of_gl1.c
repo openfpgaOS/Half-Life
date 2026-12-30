@@ -1,6 +1,6 @@
 /*
  * Pocket mini-GL for Xash ref_gl, adapted from the Quake II Pocket port.
- * The framebuffer is 320x240 RGB565. of_emit_q2.c owns the SDK command ring.
+ * The framebuffer is RGB565: 320x240, 512x480 or 640x480 (HLP_GL_SetMode). of_emit_q2.c owns the SDK command ring.
  * Capability and rendered-pixel probes gate hardware paths: indexed batches
  * use the geometry worker for transform, projection and triangle setup;
  * clipped or otherwise ineligible geometry uses CPU projection plus native
@@ -75,6 +75,14 @@ qboolean IsHighDPIaware = false;
 static int ofgl_fb_width = 320;
 static int ofgl_fb_height = 240;
 static int ofgl_fb_stride = 320;
+/* 512x480 fills the same 4:3 screen as 640x480 with pixels 5/4 as wide. The game
+ * sees 640x480, so the view, the menus and the text keep their proportions.
+ * Places across the screen become framebuffer columns in ofgl_Viewport,
+ * hlp_gl_Scissor, hlp_gl_ReadPixels and ofgl_blit_rect and nowhere else. */
+static int ofgl_fb_wide;
+int hlp_read_half;	/* glReadPixels takes every second pixel and row (pictures of saves) */
+static int hlp_depth_cpu;	/* the CPU has used the depth buffer: it must really be cleared */
+static inline int hlp_column(int x) { return ofgl_fb_wide ? (x * 4 + 2) / 5 : x; }
 static int hlp_first_present;
 /* World chains defer only until an ordered draw/state boundary. The small
  * inline guard costs nothing while immediate/model/UI draws are active. */
@@ -790,6 +798,11 @@ ofgl_blit_rect(float ulx, float uly, float drx, float dry,
 
 	fb16 = ofgl_fb16();
 	spx = ofgl_fb_stride_px();
+	if (ofgl_fb_wide)
+	{
+		ulx *= 0.8f;
+		drx *= 0.8f;
+	}
 	x0 = ofgl_iround(ulx); y0 = ofgl_iround(uly);
 	int x1 = ofgl_iround(drx), y1 = ofgl_iround(dry);
 	int textured;
@@ -1321,6 +1334,7 @@ ofgl_Viewport(GLint x, GLint y, GLsizei w, GLsizei h)
 {
 	hlp_world_flush();
 	const int old_x = ofgl_vp_x, old_y = ofgl_vp_y, old_w = ofgl_vp_w, old_h = ofgl_vp_h;
+	w = hlp_column(x + w); x = hlp_column(x); w -= x;
 	ofgl_vp_x = x; ofgl_vp_w = w; ofgl_vp_h = h;
 	/* GL measures the viewport from the BOTTOM of the window; our framebuffer
 	 * addresses rows from the top, and both the projection centre and the GPU
@@ -1404,11 +1418,15 @@ typedef struct
 typedef struct { float a, b, c, e; } ofgl_plane_t;
 
 #define OFGL_NPLANE 5
-#define OFGL_GUARD_X 512.0f
+/* The precision left for an edge falls with the area of the guard band:
+ * (w + 2x)(h + 2y) stays under 2^20. Set with the video mode. */
+static float ofgl_guard_x = 512.0f;
+#define OFGL_GUARD_X ofgl_guard_x
 /* The edge divider of OS30 cores without the wide vertex command stores |dy|
  * in 13 bits, including four fractional bits for subpixel Y. A 512-pixel vertical guard allowed edges taller than
  * 511 15/16 pixels: their divisor wrapped and the edges crossed the screen.
- * At 240 lines, this guard bounds every edge to 496 pixels (7936 subpixels). */
+ * At 240 lines, this guard bounds every edge to 496 pixels (7936 subpixels).
+ * Cores that show 480 lines keep 16 bits. */
 #define OFGL_GUARD_Y 128.0f
 /* How far beyond the viewport a face or a model may reach that the GPU places
  * (ofgl_box_bounds). Cores with the wide vertex command keep all 16 bits of the
@@ -1417,10 +1435,12 @@ typedef struct { float a, b, c, e; } ofgl_plane_t;
  * of a triangle's area: the depth of a face stays within one step of the
  * depth buffer up to 262,144 square pixels per unit of its nearest distance.
  * A band of 515 + 22.8 z pixels, at most 1,700, keeps that from z = 16 on.
+ * 480 lines have more of the area on the screen: 380 + 22.8 z, at most 1,400
+ * (640 + 1,400 is still a position the command takes).
  * gl_pocket_band 0: the clipping planes' own band, as on older cores. */
-#define OFGL_BAND_NEAR 515.0f
+#define OFGL_BAND_NEAR (ofgl_fb_height > 240 ? 380.0f : 515.0f)
 #define OFGL_BAND_SLOPE 22.8f
-#define OFGL_BAND_FAR 1700.0f
+#define OFGL_BAND_FAR (ofgl_fb_height > 240 ? 1400.0f : 1700.0f)
 static float ofgl_band_far; /* 0: the narrow band */
 static cvar_t *hlp_band_cv;
 #define OFGL_CLIP_MAX 10	/* 3 verts + one new vertex per plane, plus slack */
@@ -3979,14 +3999,13 @@ ofgl_Clear(GLbitfield mask)
 			/* Clear the packed 16-bit depth buffer. Zero means
 			 * "infinitely far" for the 1/z depth convention, which is what the
 			 * TEST_WRITE mode wants. */
-			OFQ2_ClearRect(ofgl_zbuf, ofgl_z_major, ofgl_fb_width * OFGL_Z_BYTES,
-				ofgl_fb_height, OFQ2_CLEAR_GPU_ONLY);
+			OFQ2_ClearDepth(ofgl_zbuf, ofgl_z_major, ofgl_fb_height, hlp_depth_cpu);
 			ofgl_gpu_pending = 1;
 		}
 		else
 		{
 			memset(ofgl_zbuf, 0,
-				(size_t)ofgl_fb_width * (size_t)ofgl_fb_height * OFGL_Z_BYTES);
+				(size_t)ofgl_z_major * (size_t)ofgl_fb_height);
 		}
 	}
 
@@ -4916,29 +4935,26 @@ RI_PrepareForWindow(void)
 
 #include "pocket_gl_probe.inc"
 #include "pocket_frame_texture_test.inc"
-int
-HLP_GL_Init(void *win)
+/* Request the actual scanout format, as the SM64 port does. Verify it
+ * before writing any pixels: an indexed surface cannot hold our RGB565
+ * output, even when its resolution is correct. */
+static int
+hlp_video_mode(int width, int height)
 {
 	of_video_mode_t want, mode;
 
-	ofgl_fb_clear.fb = NULL;
-	hlp_first_present = 1;
-	(void)win;	/* no SDL_GL context; we bind our own gl* table */
-
-	/* Request the actual scanout format, as the SM64 port does. Verify it
-	 * before writing any pixels: an indexed surface cannot hold our RGB565
-	 * output, even when its resolution is correct. */
-	of_video_init();
 	memset(&want, 0, sizeof(want));
-	want.width = 320;
-	want.height = 240;
+	want.width = width;
+	want.height = height;
 	want.color_mode = OF_VIDEO_MODE_RGB565;
+	/* Rows of 1,024 bytes would all fall on the same few lines of the GPU's
+	 * render cache: 512x480 keeps the rows of 640x480. */
+	if (width == 512) want.stride = 1280;
 	if (of_video_check_mode(&want, &mode) != 0 || of_video_set_mode(&mode) != 0)
 	{
-		of_video_set_display_mode(OF_DISPLAY_TERMINAL);
 		Com_Printf("of_gl1: failed to set %dx%d RGB565 video mode\n",
 			want.width, want.height);
-		return false;
+		return 0;
 	}
 
 	of_video_get_mode(&mode);
@@ -4953,14 +4969,70 @@ HLP_GL_Init(void *win)
 		mode.stride < mode.width * 2 || (mode.stride & 1) ||
 		mode.stride > OF_VIDEO_MAX_STRIDE)
 	{
-		of_video_set_display_mode(OF_DISPLAY_TERMINAL);
 		Com_Printf("of_gl1: invalid video mode: %dx%d stride=%d color=%d\n",
 			mode.width, mode.height, mode.stride, mode.color_mode);
-		return false;
+		return 0;
 	}
 	ofgl_fb_width = mode.width;
 	ofgl_fb_height = mode.height;
 	ofgl_fb_stride = mode.stride;
+	ofgl_fb_wide = mode.width == 512;
+	ofgl_guard_x = mode.width > 320 ? 384.0f : 512.0f;
+	return 1;
+}
+
+/* The depth buffer has the rows of the framebuffer. */
+static int
+hlp_depth_alloc(void)
+{
+	size_t zbytes = (size_t)ofgl_fb_stride * (size_t)ofgl_fb_height;
+	uint8_t *zraw = (uint8_t *)malloc(zbytes + 64);
+
+	if (!zraw)
+	{
+		return 0;
+	}
+	ofgl_zraw = zraw;
+	uint8_t *aligned = (uint8_t *)(((uintptr_t)zraw + 63) & ~(uintptr_t)63);
+	OFQ2_CacheClean(aligned, zbytes);
+	ofgl_zbuf = (uint8_t *)of_uncached(aligned);
+	ofgl_z_base = (uint32_t)(uintptr_t)ofgl_zbuf;
+	ofgl_z_major = ofgl_fb_stride;
+	hlp_state_forget();
+	return 1;
+}
+
+/* The GPU must be idle. */
+static void
+hlp_depth_free(void)
+{
+	if (ofgl_zraw)
+	{
+		/* The CPU's cache may hold lines from before the GPU wrote here. */
+		of_cache_inval_range((void *)(((uintptr_t)ofgl_zraw + 63) & ~(uintptr_t)63),
+			(uint32_t)ofgl_z_major * ofgl_fb_height);
+	}
+	free(ofgl_zraw);
+	ofgl_zraw = ofgl_zbuf = NULL;
+	ofgl_z_base = 0;
+	ofgl_z_major = 0;
+}
+
+/* size: width and height, NULL for 320x240. */
+int
+HLP_GL_Init(void *size)
+{
+	const int *want = size;
+
+	ofgl_fb_clear.fb = NULL;
+	hlp_first_present = 1;
+	of_video_init();
+	if (!hlp_video_mode(want ? want[0] : 320, want ? want[1] : 240) &&
+		!hlp_video_mode(320, 240))
+	{
+		of_video_set_display_mode(OF_DISPLAY_TERMINAL);
+		return false;
+	}
 	/* Keep the start-up picture until the first frame. A failure from here on
 	 * ends in the terminal: every error path below switches to it. */
 	Com_Printf("of_gl1: RGB565 %dx%d stride=%d\n",
@@ -4985,8 +5057,8 @@ HLP_GL_Init(void *win)
 				Com_Printf("of_gl1: video surface unavailable\n");
 				return false;
 			}
-			extern void hlp_splash_draw(uint16_t *, unsigned);
-			hlp_splash_draw((uint16_t *)fb, (unsigned)ofgl_fb_stride / 2);
+			extern void hlp_splash_draw(uint16_t *, unsigned, unsigned, unsigned);
+			hlp_splash_draw((uint16_t *)fb, (unsigned)ofgl_fb_stride / 2, ofgl_fb_width, ofgl_fb_height);
 			of_video_flip();
 			of_video_wait_flip();
 		}
@@ -5066,22 +5138,7 @@ HLP_GL_Init(void *win)
 			c ? c->hw_features : 0u);
 
 		/* Depth is also shared by the ordered software fallback. */
-		{
-			size_t zbytes = (size_t)ofgl_fb_width * (size_t)ofgl_fb_height * OFGL_Z_BYTES;
-			uint8_t *zraw = (uint8_t *)malloc(zbytes+64);
-
-			if (zraw)
-			{
-				ofgl_zraw = zraw;
-				uint8_t *aligned=(uint8_t *)(((uintptr_t)zraw+63)&~(uintptr_t)63);
-				OFQ2_CacheClean(aligned, zbytes);
-				ofgl_zbuf = (uint8_t *)of_uncached(aligned);
-				ofgl_z_base = (uint32_t)(uintptr_t)ofgl_zbuf;
-				ofgl_z_major = ofgl_fb_width * OFGL_Z_BYTES;
-				hlp_state_forget();
-				ofgl_gpu_ok = 1;
-			}
-		}
+		ofgl_gpu_ok = hlp_depth_alloc();
 	}
 
 	if (!ofgl_gpu_ok)
@@ -5152,7 +5209,7 @@ static void hlp_gl_acquire(void)
         ofgl_clear_fb565();ofgl_clear565=saved_color;
     }
     if((hlp_deferred_clear&GL_DEPTH_BUFFER_BIT)&&ofgl_zbuf){
-        OFQ2_ClearRect(ofgl_zbuf,ofgl_z_major,ofgl_fb_width*OFGL_Z_BYTES,ofgl_fb_height,OFQ2_CLEAR_GPU_ONLY);
+        OFQ2_ClearDepth(ofgl_zbuf,ofgl_z_major,ofgl_fb_height,hlp_depth_cpu);
         ofgl_gpu_pending=1;
     }
     hlp_deferred_clear=0;
@@ -5185,6 +5242,12 @@ HLP_GL_EndFrame(void)
 	 * frame starts clean (2D-only frames never call glClear). */
 
 	ofgl_bisect_tick();
+	{
+		/* "Texture filtering" in the video options, saved with the renderer's settings */
+		static cvar_t *nearest;
+		if (!nearest) nearest = Cvar_Get("gl_texture_nearest", "0", 0);
+		OFQ2_TextureFilter(nearest && nearest->value == 0);
+	}
 	if(hlp_draw_index>=0 && OFQ2_Supports(OFQ2_CAP_FLIP)){
 		/* Nothing was drawn (a draw takes the buffer): the engine has such
 		 * frames between two levels and while the menu opens. Keep the
@@ -5237,6 +5300,74 @@ HLP_GL_EndFrame(void)
 		/* Advisory kicks retain short batches; this clear must start now. */
 		OFQ2_KickNow();
 	}
+}
+
+/* Another resolution while the game runs, between two frames. Returns 0 and
+ * keeps the old one if there is no memory for the new depth buffer. */
+int
+HLP_GL_SetMode(int width, int height)
+{
+	const int old_width = ofgl_fb_width, old_height = ofgl_fb_height;
+	int done = 0;
+
+	if (width == old_width && height == old_height)
+	{
+		return 1;
+	}
+	if (!ofgl_gpu_ok)
+	{
+		return 0;
+	}
+	hlp_world_flush();
+	hlp_light_finish();
+	/* Take the buffer behind an outstanding flip, then wait for everything:
+	 * nothing may still use the depth buffer or the old screen buffers. */
+	(void)ofgl_fb();
+	OFQ2_Finish();
+	ofgl_gpu_pending = 0;
+	of_video_wait_flip();
+	hlp_depth_free();
+	free(hlp_light_raw);
+	hlp_light_raw = NULL;
+	hlp_light_pixels = NULL;
+	for (int attempt = 0; attempt < 2 && !done; attempt++)
+	{
+		int w = attempt ? old_width : width, h = attempt ? old_height : height;
+
+		/* The picture goes black here until the next frame. */
+		if (!hlp_video_mode(w, h) || !hlp_depth_alloc())
+		{
+			continue;
+		}
+		done = attempt ? -1 : 1;
+	}
+	if (!done)
+	{
+		gEngfuncs.Host_Error("Pocket GL: no memory for the depth buffer");
+	}
+	ofgl_fb_clear.fb = NULL;
+	hlp_deferred_clear = 0;
+	hlp_flip_fence = 0;
+	hlp_flip_outstanding = 0;
+	hlp_early.fence = 0;
+	hlp_flip_index = -1;
+	if (hlp_draw_index >= 0)
+	{
+		hlp_draw_index = of_video_acquire_next(-1, 0);
+		ofgl_framebuffer = (uint8_t *)of_uncached(of_video_buffer_addr(hlp_draw_index));
+	}
+	else
+	{
+		ofgl_refresh_fb();
+	}
+	OFQ2_BindFramebuffer(ofgl_framebuffer, ofgl_fb_stride);
+	ofgl_vp_x = ofgl_vp_y = 0;
+	ofgl_vp_w = ofgl_fb_width;
+	ofgl_vp_h = ofgl_fb_height;
+	hlp_view_cleared[2] = hlp_view_cleared[3] = 0;
+	ofgl_obj_dirty = 1;
+	Com_Printf("of_gl1: RGB565 %dx%d stride=%d\n", ofgl_fb_width, ofgl_fb_height, ofgl_fb_stride);
+	return done > 0;
 }
 
 void
@@ -5311,10 +5442,7 @@ HLP_GL_Shutdown(void)
 	ofgl_lm_dropped = 0;
 	ofgl_lm_cur = NULL;
 	ofgl_lm_active = 0;
-	free(ofgl_zraw);
-	ofgl_zraw = ofgl_zbuf = NULL;
-	ofgl_z_base = 0;
-	ofgl_z_major = 0;
+	hlp_depth_free();
 	ofgl_flat_ready = 0;
 	ofgl_gen_next = 1;
 	ofgl_proj_sp = ofgl_mv_sp = 0;
@@ -5358,7 +5486,7 @@ RI_GetDrawableSize(int *width, int *height)
 {
 	if (width)
 	{
-		*width = ofgl_fb_width;
+		*width = ofgl_fb_wide ? 640 : ofgl_fb_width;
 	}
 	if (height)
 	{

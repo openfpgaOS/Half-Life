@@ -89,6 +89,11 @@ uint32_t hlp_gc_info[8];
 uint32_t hlp_fragment_state[3];
 int hlp_fragment_state_valid;
 static unsigned hlp_fragment_fog_serial;
+/* Clears HLP_FRAGMENT_FOG on a core that uses this control bit for a constant
+ * screen tint (GPU_STATUS bit 22, os30 of core 1.1.0). Such a core has no
+ * distance fog, and with the bit set it would paint every pixel in the fog
+ * colour. Cores with neither ignore the bit. */
+static uint32_t hlp_fragment_control_mask=~0u;
 int32_t hlp_fragment_depth_bias;
 int hlp_offset_enabled;
 static int hlp_offset_factor;
@@ -481,6 +486,7 @@ OFQ2_Init(int fb_stride)
 	}
 	if ((ofq2_caps & OFQ2_CAP_VERT_TRI_RGB) && (geometry_status & (1u << 12)))
 		ofq2_caps |= HLP_GPU_CAP_FRAGMENT;
+	hlp_fragment_control_mask = (geometry_status & (1u << 22)) ? ~64u : ~0u;
 	if ((ofq2_caps & HLP_GPU_CAP_FRAGMENT) && (geometry_status & (1u << 13)))
 		ofq2_caps |= HLP_GPU_CAP_ALPHA_PLANE;
 	if ((ofq2_caps & OFQ2_CAP_GEOMETRY_WORKER) && (geometry_status & (1u << 14)))
@@ -764,6 +770,18 @@ int
 OFQ2_HasFastTexMem(void)
 {
 	return of_texture_has_fast_mem();
+}
+
+void
+OFQ2_TextureFilter(int on)
+{
+	if (!ofq2_ready || (on != 0) == (_of_gpu_tex_filter != 0))
+	{
+		return;
+	}
+
+	of_gpu_finish();
+	_of_gpu_set_tex_filter(on, _of_tex_bound == 1);
 }
 
 void
@@ -1515,6 +1533,7 @@ void HLP_GPU_DisableCapabilities(uint32_t mask) { ofq2_caps &= ~mask; hlp_shader
 OF_FASTTEXT void HLP_GPU_SetFragmentStateEmit(uint32_t control,uint32_t fog_rg,uint32_t fog_b)
 {
     if(!OFQ2_Supports(HLP_GPU_CAP_FRAGMENT))return;
+    control&=hlp_fragment_control_mask;
     if(hlp_fragment_state_valid&&hlp_fragment_state[0]==control&&
        hlp_fragment_state[1]==fog_rg&&hlp_fragment_state[2]==fog_b)return;
     _gpu_stream_reserve_words(4u);
@@ -2097,6 +2116,30 @@ OFQ2_ClearRect(uint8_t *dst, int stride, int w, int h, uint32_t color)
 		(uint16_t)w, (uint16_t)h, (uint16_t)stride, color);
 	ofq2_tristate_dirty = true;
 	ofq2_pending = true;
+}
+
+/* A large depth buffer that only the GPU reads is marked as cleared instead of
+ * written, on a core that can: flag 0x100 of CLEAR_RECT. GPU_STATUS bit 22 is
+ * the mark, bit 24 its larger size (1280 bytes by 511 rows). */
+void
+OFQ2_ClearDepth(uint8_t *dst, int stride, int h, int cpu)
+{
+#ifndef OF_PC
+	uint32_t can = GPU_STATUS;
+
+	if (ofq2_ready && dst && !cpu && stride > 640 && stride <= 1280 && h <= 511 &&
+		!(stride & 63) && !((uintptr_t)dst & 63) && (can >> 22 & 1) && (can >> 24 & 1))
+	{
+		_gpu_cmd_header(GPU_CMD_CLEAR_RECT, 3);
+		_gpu_ring_write((uint32_t)(uintptr_t)dst);
+		_gpu_ring_write(((uint32_t)stride << 16) | (uint32_t)h);
+		_gpu_ring_write(((uint32_t)stride << 16) | 0x100u);
+		ofq2_tristate_dirty = true;
+		ofq2_pending = true;
+		return;
+	}
+#endif
+	OFQ2_ClearRect(dst, stride, stride, h, 0);
 }
 
 int

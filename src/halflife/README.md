@@ -3,7 +3,7 @@
 A native RV32 port of [Xash3D FWGS](https://github.com/FWGS/xash3d-fwgs) and
 [hlsdk-portable](https://github.com/FWGS/hlsdk-portable) to openfpgaOS. The
 engine, client and server link into one static RV32IMAFC/ILP32F application
-that runs on the SDK's unmodified os30 runtime (`runtime/pocket`, SDK 1.0.0).
+that runs on the SDK's unmodified os30 runtime (`runtime/pocket`, SDK 1.2.0).
 Since SDK 0.9.10, the standard os30 image is the Half-Life GPU profile, so
 the port builds no FPGA of its own. `src/halflife/vendor/sdk-runtime.json`
 records the exact runtime and core it ships with.
@@ -142,8 +142,10 @@ the mesh reducer under 3% of the triangles to remove.
 ## Renderer
 
 Xash's GL renderer runs on a small GL 1 adapter derived from the Quake II
-port. It draws straight into a 320×240 RGB565 framebuffer with a shared 16-bit
-depth buffer.
+port. It draws straight into an RGB565 framebuffer with a shared 16-bit depth
+buffer. The size is 320×240 by default; 512×480 and 640×480 are in the video
+options (`vid_setmode 0`, `1` or `2`) and change at once. 512×480 needs OS 1.1.2
+or newer.
 
 **Done by the os30 GPU:**
 - World, model, sprite and HUD geometry: matrix transform, projection, indexed
@@ -158,8 +160,8 @@ depth buffer.
 - Animation poses, lighting, BSP visibility, physics and game logic.
 
 Capability bits and pixel probes gate every hardware path, and each one has an
-ordered CPU fallback. Texturing is nearest-sample at native resolution;
-uploaded mip levels are not used.
+ordered CPU fallback. Textures are filtered bilinearly by the os30 GPU
+("Texture filtering" in the video options); uploaded mip levels are not used.
 
 GPU commands are batched per frame. Frame submission queues a flip and returns
 to simulation and audio; the next framebuffer use waits on the previous fence.

@@ -187,6 +187,11 @@ class DeploymentTests(unittest.TestCase):
             install(self.source, self.card)
         self.assertEqual(self.save.read_bytes(), b"existing save must survive")
 
+    def test_platform_image_is_installed(self):
+        image = "Platforms/_images/halflife.bin"
+        self.assertIn(image, install(self.source, self.card)["changed_files"])
+        self.assertEqual((self.card / image).read_bytes(), (self.source / image).read_bytes())
+
     def test_unexpected_platform_prefix_is_rejected(self):
         (self.source / "Platforms/halflife.json.unrelated").write_text("unrelated")
         with self.assertRaisesRegex(ValueError, "Unexpected deployment payload"):
