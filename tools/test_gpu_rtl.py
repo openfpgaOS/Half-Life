@@ -116,6 +116,9 @@ def main():
     if offset: macros.append("HLP_RTL_POLYGON_OFFSET")
     if fetch: macros.append("HLP_RTL_FETCH")
     if project:macros.append("HLP_RTL_CPU_RING")
+    # OS30_SHADER cores: every 0x69 program form against the model as well
+    # (src/halflife/tests/gpu_triangles_rtl.cpp shader_cases).
+    if args.fragments and "OS30_SHADER" in core_macros: macros.append("HLP_RTL_SHADER")
     params = dict(INCLUDE_COMPACT_SPAN=0, INCLUDE_COLUMN_LIST=0, GPU_EW_PARALLEL_DIVS=0,
                   INCLUDE_PARAM_TRI=0, INCLUDE_VERT_TRI=1, INCLUDE_PARAM_TRI_RECS=0,
                   GPU_Z_READ_WINDOW=4, GPU_CB_READ_WINDOW=2, INCLUDE_DIRECT_COLOR=1, INCLUDE_COMBINE=1,

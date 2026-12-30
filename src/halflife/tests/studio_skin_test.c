@@ -18,6 +18,14 @@ void hlp_zone_free(void *p){free(p);}
 typedef struct {float value;} cvar_t;
 static cvar_t enabled={1},*hlp_skin_cv=&enabled,*hlp_gpu_cv=&enabled,
     *ofgl_geometry_cv=&enabled,*hlp_indexed_cv=&enabled;
+/* gl_pocket_lightlod (pocket_studio_stream.inc) reads a cvar and the LOD
+ * level; the host test runs with the default 0, every model lit every frame. */
+static cvar_t lightlod_off={0};
+static cvar_t *Cvar_Get(const char *name,const char *value,int flags)
+{(void)name;(void)value;(void)flags;return &lightlod_off;}
+unsigned hlp_lod_level_now;
+/* gl_pocket_viewlod (pocket_studio_lod.inc): 0, the exact default. */
+unsigned hlp_view_light_period;
 #define HLP_GPU_CAP_INDEXED_FETCH 1
 #define GL_CLAMP 1
 #define GL_CLAMP_TO_EDGE 2

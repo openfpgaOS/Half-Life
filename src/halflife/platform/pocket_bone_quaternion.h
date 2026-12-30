@@ -12,7 +12,7 @@ static void HLP_BoneQuaternion(const float *angles,float *q)
 {
     static struct {uint32_t key[3],mode,age;float q[4];} cache[512];
     static unsigned age;
-    uint32_t key[3];memcpy(key,angles,sizeof key);
+    uint32_t key[3];for(unsigned k=0;k<3;k++)key[k]=((const hlp_bq_word *)angles)[k]; /* no memcpy call */
     for(unsigned k=0;k<3;k++)if((key[k]&0x7f800000u)==0x7f800000u){
         AngleQuaternion(angles,q,1);return;
     }
@@ -27,7 +27,8 @@ static void HLP_BoneQuaternion(const float *angles,float *q)
         if(!cache[i].mode||cache[i].age<cache[best].age)best=i;
     }
     AngleQuaternion(angles,q,1);
-    memcpy(cache[best].key,key,sizeof key);memcpy(cache[best].q,q,sizeof cache[best].q);
+    for(unsigned k=0;k<3;k++)cache[best].key[k]=key[k];
+    for(unsigned w=0;w<4;w++)((hlp_bq_word *)cache[best].q)[w]=((const hlp_bq_word *)q)[w];
     cache[best].mode=mode;cache[best].age=++age;
 }
 #endif

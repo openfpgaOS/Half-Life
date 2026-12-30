@@ -111,6 +111,191 @@ static void triangle_case(int variant,int fragment=-1,int alpha=-1,bool fast=fal
     compare_fb_region(label,expected,zb,640,0,0,640,240);
     gpu_destroy(model);
 }
+#ifdef HLP_RTL_SHADER
+#include <map>
+#include <string>
+/* Model image of each shader case: the cases must also differ (or agree)
+ * where the program says so, or matching the RTL would prove nothing. */
+static std::map<std::string,uint64_t> shader_hash;
+/* OS30_SHADER (0x69) programs, encoded exactly as of_gpu_set_shader() does. */
+struct ShaderProgram {uint32_t flags;uint16_t tint,add,target,weight,post_target,post_weight;};
+static std::vector<uint32_t> shader_words(const ShaderProgram *s)
+{
+    std::vector<uint32_t> w{0,0,0};
+    if(!s)return w;
+    unsigned weight=s->weight>256u?256u:s->weight;
+    w[0]=(1u<<21)|(s->flags&0x5f0000u)|s->tint;
+    w[1]=((uint32_t)s->target<<16)|s->add;
+    w[2]=(s->flags&(1u<<9))|weight;
+    unsigned pw=s->post_weight>256u?256u:s->post_weight;
+    if(pw){
+        const unsigned sh[3]={11,5,0},mask[3]={31,63,31};
+        int32_t bias[3];
+        for(unsigned i=0;i<3;i++)
+            bias[i]=(int32_t)pw*((int32_t)((s->post_target>>sh[i])&mask[i])-(int32_t)((s->target>>sh[i])&mask[i]));
+        w.push_back(((256u-pw)<<16)|(uint16_t)bias[0]);
+        w.push_back(((uint32_t)(uint16_t)bias[2]<<16)|(uint16_t)bias[1]);
+    }
+    return w;
+}
+/* lit: 0x66 bound and the draws flagged COLORMAP (1: page-style shift 2;
+ * 2: also an alpha plane, which takes port B). blend: fragment blend mode.
+ * offset: polygon offset on (the fog curve reads the Z-test depth). */
+static void shader_case(const char *name,const ShaderProgram *program,int lit,unsigned blend=0,
+    int variant=0,bool offset=false,bool fog_table=true,const ShaderProgram *before=nullptr)
+{
+    gpu_init();
+    mmio_write(14,0);
+    FbModel expected=preload_with_sentinel();
+    const uint32_t zb=0x00200000u,lm_base=TEX_BASE_BYTE+0x8000,alpha_base=TEX_BASE_BYTE+0x4000;
+    std::vector<uint8_t> texture(32*32*2),luxels(4096*2),plane(1024);
+    for(unsigned i=0;i<1024;i++){
+        uint16_t t=(i%17==0)?0:(uint16_t)(i*1591+417);
+        texture[i*2]=t;texture[i*2+1]=t>>8;
+        const uint8_t values[8]={0,1,127,128,129,254,255,43};
+        plane[i]=values[(i+i/32)&7];
+    }
+    for(unsigned i=0;i<4096;i++){
+        uint16_t l=(uint16_t)(i*40503u+0x1234u);
+        if(i%13==0)l=0xffff;if(i%11==0)l=0;
+        luxels[i*2]=l;luxels[i*2+1]=l>>8;
+    }
+    upload_texture(TEX_BASE_BYTE,texture);
+    upload_texture(lm_base,luxels);
+    upload_texture(alpha_base,plane);
+    sdram_fill(FB_BASE_BYTE,640*240,0x55);
+    sdram_fill(zb,640*240,0);
+    expected.snapshot_from_sdram();
+    gpu_config_t config;gpu_default_config(&config);
+    config.compact_span=config.column_list=config.transluc=config.palette=config.param_q29=0;
+    gpu_mem_if_t memory={};memory.base=expected.mem.data();memory.mask=SDRAM_BYTES-1;
+    gpu_t *model=gpu_create(&config,&memory);
+    auto submit=[&](unsigned op,std::vector<uint32_t> words){
+        ring_cmd(op,words.size());for(auto w:words)ring_write(w);
+        words.insert(words.begin(),op<<24|uint32_t(words.size()));
+        gpu_execute(model,words.data(),words.size());
+    };
+    ParamSpanListWire p={};p.fb_base=FB_BASE_BYTE;p.fb_major_step=640;p.fb_minor_step=2;
+    p.tex_addr=TEX_BASE_BYTE;p.tex_width=32;p.tex_w_mask=p.tex_h_mask=31;
+    p.flags=SPAN_PERSP|128|(lit?1:0)|((variant&16)?0:2);
+    p.attr_mode=1;p.subpix_y=1;p.z_mode=3;p.z_base=zb;p.z_major_step=640;p.z_minor_step=2;
+    if(variant&4){p.clamp_min[0]=0;p.clamp_max[0]=31<<16;p.clamp_max[1]=31<<16;}
+    p.const_alpha=(variant&2)?143:255;
+    auto st=encode_set_tri_state_wire(p,4,306,3,226);
+    if(fog_table){
+        uint32_t lut[512];hlp_fragment_fog_table(lut,0,0,0,48,1);
+        for(unsigned i=0;i<512;i+=32){std::vector<uint32_t> words{i};words.insert(words.end(),lut+i,lut+i+32);submit(0x61,words);}
+    }
+    unsigned vertex_alpha=(variant&2)?143:255;
+    submit(0x60,{0x80u|(3u<<3)|blend|(vertex_alpha<<8),0,0});
+    if(offset)submit(0x64,{2u,uint32_t(-65536)});
+    if(lit)submit(0x66,{lm_base,(16u<<16)|16u,0x80u|(2u<<4)|4u});
+    if(lit==2)submit(0x63,{alpha_base,(1u<<20)});
+    if(before)submit(0x69,shader_words(before));
+    submit(0x69,shader_words(program));
+    submit(0x4a,st);
+    for(int j=0;j<4;j++){
+        int16_t xy[3][2]={{(int16_t)(-3*16+variant),(int16_t)(12*16+3)},
+            {(int16_t)(80*16+7),(int16_t)(19*16+11)},
+            {(int16_t)(16*16+5),(int16_t)(96*16+variant)}};
+        for(auto &v:xy){v[0]=(int16_t)(v[0]+j*40*16);}
+        int32_t s[3]={-3<<16,32<<16,10<<16},t[3]={0,16<<16,47<<16};
+        int32_t zi[3]={1<<19,1<<20,1<<18};
+        int32_t depth[3]={0x03000000+j*0x100000,0x00a00000-j*0x10000,0x01800000};
+        uint16_t rgb[3]={0xfbef,0x8fff,0xffa8};
+        if(j==3){rgb[0]=rgb[1]=rgb[2]=0xffff;}
+        std::vector<uint32_t> words(17);
+        for(int i=0;i<3;i++){
+            int v=(variant&8)?2-i:i;
+            words[i]=(uint16_t)xy[v][0]|uint32_t((uint16_t)xy[v][1])<<16;
+            words[3+i]=s[v];words[6+i]=t[v];words[9+i]=zi[v];words[14+i]=depth[v];
+        }
+        words[12]=rgb[(variant&8)?2:0]|uint32_t(rgb[1])<<16;words[13]=rgb[(variant&8)?0:2];
+        submit(0x4e,words);
+    }
+    // Leave legacy shading for the next case, as the renderer does.
+    submit(0x69,shader_words(nullptr));
+    if(!submit_and_wait())check_fail(name,"timeout");
+    uint64_t hash=1469598103934665603ull;
+    for(unsigned i=0;i<640*240;i++)hash=(hash^expected.mem[FB_BASE_BYTE+i])*1099511628211ull;
+    shader_hash[name]=hash;
+    char label[140];snprintf(label,sizeof label,"half_life_shader_%s",name);
+    compare_fb_region(label,expected,FB_BASE_BYTE,640,0,0,640,240);
+    snprintf(label,sizeof label,"half_life_shader_depth_%s",name);
+    compare_fb_region(label,expected,zb,640,0,0,640,240);
+    gpu_destroy(model);
+}
+static void shader_cases()
+{
+    const uint32_t TINT=1u<<16,LM=2u<<16,X2=1u<<18,RAW=1u<<19,KILL=1u<<20,X4=1u<<22,FOG=1u<<9;
+    const ShaderProgram white{0,0,0,0,0,0,0};
+    shader_case("off_unlit",nullptr,0,0,0,false,true,&white);
+    shader_case("off_lit_legacy_x2",nullptr,1,0,0,false,true,&white);
+    shader_case("white",&white,0);
+    shader_case("white_lit_suppressed",&white,1);
+    for(uint32_t scale : {0u,X2,X4}){
+        char name[64];
+        ShaderProgram tint{TINT|scale,0x7bcf,0,0,0,0,0};
+        snprintf(name,sizeof name,"tint_scale_%u",scale==X2?2:scale==X4?4:1);shader_case(name,&tint,0);
+        ShaderProgram lm{LM|scale,0,0,0,0,0,0};
+        snprintf(name,sizeof name,"lightmap_scale_%u",scale==X2?2:scale==X4?4:1);shader_case(name,&lm,1);
+        snprintf(name,sizeof name,"lightmap_unbound_scale_%u",scale==X2?2:scale==X4?4:1);shader_case(name,&lm,0);
+        snprintf(name,sizeof name,"lightmap_alpha_plane_scale_%u",scale==X2?2:scale==X4?4:1);shader_case(name,&lm,2);
+    }
+    const ShaderProgram raw{TINT|RAW,0xa514,0,0,0,0,0};shader_case("raw_tint",&raw,0);
+    const ShaderProgram raw_lm{LM|X2|RAW,0,0,0,0,0,0};shader_case("raw_lightmap_x2",&raw_lm,1);
+    const ShaderProgram kill{KILL,0,0,0,0,0,0};shader_case("discard_zero",&kill,0);
+    const ShaderProgram kill_lm{LM|KILL,0,0,0,0,0,0};shader_case("discard_zero_lightmap",&kill_lm,1);
+    const ShaderProgram add{TINT,0x8410,0x1863,0,0,0,0};shader_case("tint_add",&add,0);
+    const ShaderProgram add_sat{TINT|X2,0xffff,0xf81f,0,0,0,0};shader_case("tint_x2_add_saturate",&add_sat,0);
+    const ShaderProgram lerp{0,0,0,0xf800,100,0,0};shader_case("weight_100",&lerp,0);
+    const ShaderProgram lerp_full{TINT,0x39e7,0,0x07ff,256,0,0};shader_case("weight_256",&lerp_full,0);
+    const ShaderProgram lerp_over{0,0,0,0x001f,300,0,0};shader_case("weight_clamped",&lerp_over,0);
+    const ShaderProgram fog{FOG,0,0,0x07e0,0,0,0};shader_case("fog",&fog,0);
+    shader_case("fog_not_loaded",&fog,0,0,0,false,false);
+    shader_case("fog_offset",&fog,0,0,0,true);
+    const ShaderProgram fog_lit{FOG|LM|X2,0,0x0821,0x4208,0,0,0};shader_case("fog_lightmap_x2_add",&fog_lit,1);
+    shader_case("fog_lightmap_x2_add_reverse",&fog_lit,1,0,8);
+    shader_case("fog_lightmap_x2_add_clamp",&fog_lit,1,0,20);
+    const ShaderProgram post{FOG,0,0,0x7bef,0,0x001f,64};shader_case("fog_post_tint",&post,0);
+    const ShaderProgram post_only{TINT,0xc618,0,0,0,0xf800,200};shader_case("post_tint_only",&post_only,0);
+    const ShaderProgram post_weight{0,0,0,0xffe0,90,0x0010,256};shader_case("weight_post_256",&post_weight,0);
+    // Late blending reads the shaded colour.
+    for(unsigned blend=1;blend<5;blend++){
+        char name[64];snprintf(name,sizeof name,"tint_fog_blend_%u",blend);
+        const ShaderProgram tf{TINT|FOG,0x6b5a,0,0x2945,0,0,0};
+        shader_case(name,&tf,0,blend,2);
+        snprintf(name,sizeof name,"lightmap_blend_%u",blend);
+        const ShaderProgram lb{LM,0,0,0,0,0,0};
+        shader_case(name,&lb,1,blend,2);
+    }
+    // A program replaced by NULL must leave no trace (shader_case ends each
+    // case with NULL; this one also starts from a fogged tint).
+    const ShaderProgram busy{TINT|FOG|X4|KILL,0x1234,0x0841,0xffff,0,0x8000,128};
+    shader_case("null_after_program",nullptr,1,0,0,false,true,&busy);
+    auto same=[&](const char *a,const char *b,bool want){
+        bool got=shader_hash.at(a)==shader_hash.at(b);
+        char label[140];snprintf(label,sizeof label,"half_life_shader_%s_%s_%s",a,want?"equals":"differs_from",b);
+        if(got==want){printf("  PASS %s\n",label);++pass_count;}else check_fail(label,"model images");
+    };
+    // Identities of the definition: x1 white, an unloaded curve, an unbound
+    // lightmap and legacy shading are the same; LIGHTMAP|DOUBLE is the legacy
+    // lit result; NULL leaves nothing behind.
+    same("white","off_unlit",true);
+    same("fog_not_loaded","off_unlit",true);
+    same("lightmap_unbound_scale_1","off_unlit",true);
+    same("lightmap_scale_2","off_lit_legacy_x2",true);
+    same("null_after_program","off_lit_legacy_x2",true);
+    same("white_lit_suppressed","off_unlit",true);
+    for(const char *c : {"tint_scale_1","tint_scale_2","tint_scale_4","raw_tint","discard_zero","tint_add",
+                         "weight_100","weight_256","fog","fog_offset","fog_post_tint","post_tint_only","weight_post_256"})
+        same(c,"off_unlit",false);
+    for(const char *c : {"lightmap_scale_1","lightmap_scale_4","fog_lightmap_x2_add","discard_zero_lightmap","raw_lightmap_x2"})
+        same(c,"off_lit_legacy_x2",false);
+    same("fog","fog_post_tint",false);
+    same("lightmap_alpha_plane_scale_1","lightmap_scale_1",false);
+}
+#endif
 static void color_clear_case()
 {
     gpu_init();FbModel expected=preload_with_sentinel();
@@ -316,6 +501,9 @@ int main(int argc,char **argv)
     for(int guard=0;guard<4;guard++)geometry_case(0,guard,true,false,false,true);
     geometry_case(0,0,true,false,true,true);
     triangle_case(0,35); // gpu_init must clear slope mode after an offset draw
+    #endif
+    #ifdef HLP_RTL_SHADER
+    shader_cases();
     #endif
     #ifdef HLP_RTL_ALPHA
     for(int fn=0;fn<9;fn++)for(int blend=0;blend<3;blend++){

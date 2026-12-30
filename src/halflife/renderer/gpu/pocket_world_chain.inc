@@ -241,9 +241,12 @@ static inline int HLP_SinglePassEntity( void )
     if( hlp_pass.entity != e || hlp_pass.frame != tr.framecount || hlp_pass.rendermode != e->curstate.rendermode )
     {
         hlp_pass.entity = e; hlp_pass.frame = tr.framecount; hlp_pass.rendermode = e->curstate.rendermode;
-        hlp_pass.mode = R_HasLightmap() && !r_lightmap->value && gl_overbright.value &&
-            !( R_HasEnabledVBO() && !r_vbo_overbrightmode.value ) &&
-            e->curstate.rendermode == kRenderNormal ? HLP_GL_LightmapMode() : 0;
+        /* Without overbright the lightmap pass multiplies once (GL_ZERO,
+         * GL_SRC_COLOR): single pass needs the material shader's LIGHTMAP x1
+         * (HLP_GL_LightmapScale). */
+        hlp_pass.mode = R_HasLightmap() && !r_lightmap->value &&
+            ( !gl_overbright.value || !( R_HasEnabledVBO() && !r_vbo_overbrightmode.value )) &&
+            e->curstate.rendermode == kRenderNormal && HLP_GL_LightmapScale( gl_overbright.value != 0.0f, RI.fogColor ) ? HLP_GL_LightmapMode() : 0;
         if( hlp_pass.mode && ( hlp_adj.world != WORLDMODEL || hlp_adj.surfaces != WORLDMODEL->surfaces ))
         {
             HLP_AdjReset(); hlp_adj.world = WORLDMODEL; hlp_adj.surfaces = WORLDMODEL->surfaces;

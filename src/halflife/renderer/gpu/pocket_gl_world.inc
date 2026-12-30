@@ -366,6 +366,12 @@ static __attribute__((noinline)) void hlp_lm_batch_check(unsigned batch)
 {
     hlp_lm_checked=batch;hlp_lm_check=0;
     if(hlp_lm.want_reset&&!hlp_world_count)hlp_lm_reset_blocks();
+    if(hlp_shader_ready&&(hlp_lm.rescale||(hlp_lm.pages&&hlp_lm.x1!=(uint8_t)hlp_lm_x1))){
+        /* luxels premultiplied for the other gl_overbright: resend between
+         * batches, two passes until then */
+        if(hlp_world_count){hlp_lm_check=5;return;}
+        hlp_lm_rescale();
+    }
     const ofgl_tex_t *base=hlp_bound_image();
     hlp_lm_base=base;hlp_lm_cvar=hlp_light_cv?(int)hlp_light_cv->value:0;
     if(!hlp_lm_usable())hlp_lm_check=1;
@@ -473,7 +479,7 @@ int HLP_GL_WorldLit(const hlp_lm_face *f)
             plane_h=t-plane->dist;
         }
         const float h2=plane_h*plane_h;
-        if(h2<HLP_LM_EDGE_ON*HLP_LM_EDGE_ON*d2){hlp_gc_stat[12]++;hlp_lm_refused=3;return 0;}
+        if(h2<HLP_LM_EDGE_ON*HLP_LM_EDGE_ON*d2&&!(hlp_lmedge_cv&&hlp_lmedge_cv->value==0.0f)){hlp_gc_stat[12]++;hlp_lm_refused=3;return 0;}
         if(f->tex_w>0&&f->tex_h>0){
             /* A face that recedes too steeply (HLP_LM_GRAZE). k2: stored
              * texels per world unit along the

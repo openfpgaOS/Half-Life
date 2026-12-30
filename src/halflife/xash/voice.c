@@ -4,7 +4,11 @@
 voice_state_t voice;
 CVAR_DEFINE_AUTO(voice_loopback, "0", FCVAR_READ_ONLY, "Voice capture is unavailable on Pocket");
 static CVAR_DEFINE_AUTO(voice_enable, "0", FCVAR_READ_ONLY, "Voice capture is unavailable on Pocket");
-void Voice_RegisterCvars(void) { Cvar_RegisterVariable(&voice_enable); Cvar_RegisterVariable(&voice_loopback); }
+void Voice_RegisterCvars(void)
+{
+    Cvar_RegisterVariable(&voice_enable); Cvar_RegisterVariable(&voice_loopback);
+    extern void HLP_StorageRegisterCvars(void); HLP_StorageRegisterCvars(); /* storage.c: sv_pocket_savechunk */
+}
 qboolean Voice_Init(const char *codec, int quality, qboolean preinit)
 { (void)codec; (void)quality; (void)preinit; return false; }
 void CL_AddVoiceToDatagram(void) {}

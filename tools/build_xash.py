@@ -23,8 +23,12 @@ HLP_STUDIO_LIGHT_CACHE = r"""    /* Every input of the fast per-normal light loo
      * cache declines. Local lights and the other loops are never reused. */
     int hlp_light_hit=0,hlp_chrome_hit=0;
     if(hlp_light_lend.scratch){g_studio.lightvalues=hlp_light_lend.scratch;hlp_light_lend.scratch=NULL;HLP_GL_StudioLightReturn();}
+    /* Far models may reuse the previous frame's light, local lights included
+     * (gl_pocket_lightlod, pocket_studio_stream.inc). */
+    const int hlp_light_lod=HLP_GL_StudioLightLOD(RI.currententity->index,tr.framecount,
+        g_studio.numlocallights>0||hlp_local_lights>0);
     if(RI.currententity->curstate.rendermode!=kRenderTransAdd&&!(m_pStudioHeader->flags&STUDIO_HAS_BONEWEIGHTS)&&
-       !g_studio.numlocallights&&hlp_local_lights<=0&&m_pSubModel->nummesh<=256){
+       ((!g_studio.numlocallights&&hlp_local_lights<=0)||hlp_light_lod)&&m_pSubModel->nummesh<=256){
         uint32_t key[8+256/16];
         unsigned n=0,bits=0,chromes=0;int normals=0;
         uint16_t chrome[32][2];
@@ -176,6 +180,7 @@ static uint HLP_SortTransEntities( cl_entity_t **list, uint total )
 from entity_index import instrument as instrument_entity_stores
 
 from build_hlsdk import ROOT, cxx_header_flags, size_flags, namespace_module, repository_info, run, write_changed
+from build_hlsdk import pgo_arguments, pgo_options, prefix_flags, module_pgo_flags
 
 
 HLP_FAR_LIGHT = r"""/* Pocket trade-off (not exact): reuse the floor light sample of a distant
@@ -804,10 +809,12 @@ R_Set2DMode""")])
             ('#include "gl_local.h"', '''#include "gl_local.h"
 extern void HLP_GL_StudioRigEnd(void);
 extern void HLP_GL_StudioRigFallback(void);
-extern int HLP_GL_StudioRigBegin(const void *,const void *,unsigned,const float *,const unsigned char *,unsigned,const float *,unsigned,float *);'''),
+extern int HLP_GL_StudioRigBegin(const void *,const void *,unsigned,const float *,const unsigned char *,unsigned,const float *,unsigned,float *);
+extern int HLP_GL_StudioShaderAdd(int); /* kRenderTransAdd under the material shader (pocket_gl_geometry.inc) */'''),
             ("\t\tfor( int i = 0; i < numverts; i++ )\n\t\t\tMatrix3x4_VectorTransform( g_studio.bonestransform[pvertbone[i]], pstudioverts[i], g_studio.verts[i] );", """        int gpu_skin=!g_studio.numlocallights && !r_shadows.value &&
             RI.currententity->curstate.renderfx==kRenderFxNone && !g_nForceFaceFlags &&
-            RI.currententity->curstate.rendermode==kRenderNormal &&
+            (RI.currententity->curstate.rendermode==kRenderNormal ||
+             HLP_GL_StudioShaderAdd(RI.currententity->curstate.rendermode)) &&
             HLP_GL_StudioRigBegin(RI.currententity,rig_owner,tr.framecount,pstudioverts[0],pvertbone,numverts,
                 g_studio.bonestransform[0][0],m_pStudioHeader->numbones,g_studio.verts[0]);
         if(!gpu_skin)
@@ -887,7 +894,7 @@ static void R_StudioDrawModelInternalImpl( cl_entity_t *e, int flags )
             # Empty light slots need no software double-precision time compare.
             ("el->die < g_studio.time || el->radius <= 0.0f",
              "el->radius <= 0.0f || el->die < g_studio.time"),
-            ('#include "gl_local.h"', '#include "gl_local.h"\nextern float *HLP_GL_StudioLightCache(const void *,const void *,const void *,const unsigned char *,const uint32_t *,unsigned,const float *,unsigned,const uint16_t *,const uint16_t (*)[2],unsigned,unsigned,int *);\nextern void HLP_GL_StudioLightSave(void);\nextern int HLP_GL_StudioChromeCache(const unsigned char *,const float *,const float *,const float *,float *,int *,int,float *,float *);\nextern void HLP_GL_StudioChromeSave(const float *,const float *,const float *);\nextern void HLP_GL_StudioLightReturn(void);\nstatic struct { vec3_t *scratch; int unused[2]; } hlp_light_lend; /* g_studio.lightvalues while a cached light buffer is lent (not small data) */'),
+            ('#include "gl_local.h"', '#include "gl_local.h"\nextern float *HLP_GL_StudioLightCache(const void *,const void *,const void *,const unsigned char *,const uint32_t *,unsigned,const float *,unsigned,const uint16_t *,const uint16_t (*)[2],unsigned,unsigned,int *);\nextern void HLP_GL_StudioLightSave(void);\nextern int HLP_GL_StudioLightLOD(int,int,int);\nextern int HLP_GL_StudioChromeCache(const unsigned char *,const float *,const float *,const float *,float *,int *,int,float *,float *);\nextern void HLP_GL_StudioChromeSave(const float *,const float *,const float *);\nextern void HLP_GL_StudioLightReturn(void);\nstatic struct { vec3_t *scratch; int unused[2]; } hlp_light_lend; /* g_studio.lightvalues while a cached light buffer is lent (not small data) */'),
             ('#include "gl_local.h"', '#include "gl_local.h"\nextern void HLP_GL_ArrayTopology(const void *);\nextern void HLP_GL_StudioSource(const float *,unsigned);\nextern void HLP_GL_StudioLighting(const float *,unsigned);'),
             ("\t// generate shared normals for properly scaling glowing shell",
              "    HLP_GL_StudioSource(g_studio.verts[0],numverts);\n\t// generate shared normals for properly scaling glowing shell"),
@@ -2063,6 +2070,33 @@ static int CL_TempEntAddEntity( cl_entity_t *pEntity )\n{\n\tvec3_t mins, maxs;\
          "\tif(( textureIndex & HLP_DECAL_PENDING ) && !( textureIndex = hlp_decal_queue( textureIndex, entityIndex, modelIndex, pos, flags, scale )))\n\t\treturn;\n"),
         ("\tif( cl.decal_index[id] == 0 )\n\t{\n\t\tint gl_texturenum = 0;",
          "\tif( cl.decal_index[id] == 0 && hlp_decal_waits( id ))\n\t\treturn HLP_DECAL_PENDING | id;\n\n\tif( cl.decal_index[id] == 0 )\n\t{\n\t\tint gl_texturenum = 0;")])
+    # cl_pocket_blood (default 0, exact): fewer blood drips per hit. Each
+    # TE_BLOODSPRITE adds 5-19 drips that fly, fall, collide with the world
+    # and are lit and drawn as sprites for 1-3 s; in a firefight they are
+    # most temporary entities (the qsim grunts scene: about 340 a frame,
+    # 18% of its CPU time and a third of the GPU pixels). The impact spray,
+    # the hit feedback, stays. A drip left out still draws the random
+    # numbers it would have used, so the shared random sequence and the
+    # game play out as before (unless the pool of temporary entities is full).
+    overlay.amend("engine/client/cl_tent.c", [
+        ("void CL_InitTempEnts( void )\n{\n",
+         "static CVAR_DEFINE_AUTO( cl_pocket_blood, \"0\", 0, \"fewer blood drips per hit: 1 half, 2 a quarter that live half as long, 3 none (the impact spray stays; 0: all)\" );\n"
+         "/* The drip of R_BloodSprite's loop that cl_pocket_blood leaves out, after\n"
+         " * drawing the same random numbers it would have drawn. */\n"
+         "static qboolean HLP_BloodDripSkipped( int i, const model_t *model )\n{\n"
+         "\tconst int level = (int)cl_pocket_blood.value;\n\n"
+         "\tif( level <= 0 || ( level == 1 && !( i & 1 )) || ( level == 2 && !( i & 3 )))\n\t\treturn false;\n"
+         "\tfor( int k = 0; k < 8; k++ )\n\t\tCOM_RandomFloat( 0.0f, 1.0f );\n"
+         "\tCOM_RandomLong( 1, Q_max( 0, model->numframes - 1 ));\n"
+         "\tCOM_RandomFloat( 0.0f, 360.0f );\n\treturn true;\n}\n"
+         "static float HLP_BloodDripLife( float life )\n{\n"
+         "\treturn cl_pocket_blood.value >= 2.0f ? life * 0.5f : life;\n}\n\n"
+         "void CL_InitTempEnts( void )\n{\n\tCvar_RegisterVariable( &cl_pocket_blood );\n"),
+        ("\t\t\t// create blood drips\n\t\t\tif(( pTemp = CL_TempEntAlloc( org, pModel2 )) != NULL )\n",
+         "\t\t\t// create blood drips\n\t\t\tif( HLP_BloodDripSkipped( i, pModel2 ))\n\t\t\t\tcontinue;\n"
+         "\t\t\tif(( pTemp = CL_TempEntAlloc( org, pModel2 )) != NULL )\n"),
+        ("\t\t\t\tpTemp->die = cl.time + COM_RandomFloat( 1.0f, 3.0f );\n\n\t\t\t\tpTemp->entity.curstate.frame = COM_RandomLong( 1, pTemp->frameMax );\n",
+         "\t\t\t\tpTemp->die = cl.time + HLP_BloodDripLife( COM_RandomFloat( 1.0f, 3.0f ));\n\n\t\t\t\tpTemp->entity.curstate.frame = COM_RandomLong( 1, pTemp->frameMax );\n")])
     # Every entity light slot at or past hlp_elight_limit is zero: slots get
     # a radius only through CL_AllocElight, which raises the limit, and the
     # per-frame decay lowers it to just past the last slot with a radius.
@@ -2158,7 +2192,32 @@ static void S_UpdateChannelsImpl( void )
          "void HLP_TempEntTrace( int hull, float *start, float *end, int traceFlags, pmtrace_t *tr )\n{\n"
          "\tCL_SetTraceHull( hull );\n"
          "\tHLP_PM_WorldTrace( clgame.pmove, start, end, traceFlags, tr );\n}\n\n"
-         "static void GAME_EXPORT CL_PlayerTraceExt( float *start, float *end, int traceFlags, int (*pfnIgnore)( physent_t *pe ), pmtrace_t *tr )\n")])
+         "static void GAME_EXPORT CL_PlayerTraceExt( float *start, float *end, int traceFlags, int (*pfnIgnore)( physent_t *pe ), pmtrace_t *tr )\n"),
+        # Screen fade as the material shader's post tint (pocket_gl_fragment.inc):
+        # the frame's draws up to the point where CL_DrawHUD draws the fade
+        # quad are tinted instead, and the quad is left out. Cores without the
+        # shader, or gl_pocket_shader 0, draw the quad as before.
+        ("static void CL_DrawScreenFade( void )\n{\n\tscreenfade_t\t*sf = &clgame.fade;\n\tint alpha = V_FadeAlpha( sf );\n\n\tif( !alpha )\n\t\treturn;\n",
+         "extern int hlp_renderer_HLP_GL_ScreenFadeBegin( int alpha, int r, int g, int b, int flags );\n"
+         "extern int hlp_renderer_HLP_GL_ScreenFadeEnd( int alpha, int r, int g, int b, int flags );\n"
+         "/* Called once a frame right after R_BeginFrame: the fade this frame's\n"
+         " * CL_DrawScreenFade will draw (V_PostRender and CL_DrawHUD's own tests;\n"
+         " * V_FadeAlpha on a copy, so its STAYOUT bookkeeping happens once). */\n"
+         "void HLP_ScreenFadeBegin( void )\n{\n"
+         "\tscreenfade_t sf = clgame.fade;\n"
+         "\tint alpha = 0;\n"
+         "\tif( cls.state == ca_active && cls.signon == SIGNONS && cls.scrshot_action != scrshot_mapshot && cl.video_prepped &&\n"
+         "\t\t!Host_IsQuakeCompatible( ))\n"
+         "\t\talpha = V_FadeAlpha( &sf );\n"
+         "\thlp_renderer_HLP_GL_ScreenFadeBegin( alpha, sf.fader, sf.fadeg, sf.fadeb, sf.fadeFlags );\n}\n\n"
+         "static void CL_DrawScreenFade( void )\n{\n\tscreenfade_t\t*sf = &clgame.fade;\n\tint alpha = V_FadeAlpha( sf );\n\n"
+         "\t/* 1: the draws before this point were tinted with exactly this fade */\n"
+         "\tif( hlp_renderer_HLP_GL_ScreenFadeEnd( alpha, sf->fader, sf->fadeg, sf->fadeb, sf->fadeFlags ))\n\t\treturn;\n"
+         "\tif( !alpha )\n\t\treturn;\n")])
+    overlay.patch("engine/client/cl_view.c", [
+        ("\tref.dllFuncs.R_BeginFrame( !cl.paused && ( cls.state == ca_active ));\n",
+         "\tref.dllFuncs.R_BeginFrame( !cl.paused && ( cls.state == ca_active ));\n"
+         "\t{ extern void HLP_ScreenFadeBegin( void ); HLP_ScreenFadeBegin(); } /* dll_int/cl_game.c */\n")])
     overlay.patch("engine/client/cl_scrn.c", [
         # Set before the first redraw of a load: the client is still
         # disconnected then, and the console must not cover the screen.
@@ -2284,7 +2343,8 @@ Mod_BoxLeafnums
         ('static CVAR_DEFINE_AUTO( sv_fps, "0.0", 0, "set this cvar to decouple server framerate from client framerate" );',
          'static CVAR_DEFINE_AUTO( sv_fps, "0.0", 0, "set this cvar to decouple server framerate from client framerate" );\n'
          'static CVAR_DEFINE_AUTO( sv_pocket_maxticks, "3", 0, "most server ticks per frame; 0 catches up fully" );'),
-        ("\tCvar_RegisterVariable( &sv_fps );", "\tCvar_RegisterVariable( &sv_fps );\n\tCvar_RegisterVariable( &sv_pocket_maxticks );"),
+        ("\tCvar_RegisterVariable( &sv_fps );", "\tCvar_RegisterVariable( &sv_fps );\n\tCvar_RegisterVariable( &sv_pocket_maxticks );\n"
+         "\t{ extern convar_t sv_pocket_deltaskip; Cvar_RegisterVariable( &sv_pocket_deltaskip ); }"),
         ("""		while( sv.time_residual >= fps )
 		{
 			sv.frametime = fps;
@@ -2901,6 +2961,21 @@ void CMenuMain::Draw()
             ("engine/server/sv_init.c", "svs.num_client_entities = svs.maxclients * SV_UPDATE_BACKUP * NUM_PACKET_ENTITIES;"),
             ("engine/client/cl_frame.c", "( cls.num_client_entities - NUM_PACKET_ENTITIES )")):
         overlay.amend(name, [(text, text.replace("NUM_PACKET_ENTITIES", "HLP_SNAPSHOT_ENTITIES"))])
+    # An entity whose state is byte-for-byte that of the previous frame
+    # sends nothing (MSG_WriteDeltaEntity with force false finds no changed
+    # field and rewinds): skip its field-by-field comparison. Identical
+    # bytes mean every field, custom-encoder activation and time-window
+    # field compares equal, so the packet is the same. sv_pocket_deltaskip 0
+    # compares every entity as upstream.
+    # Experiment (gl_pocket_farclip, default 0 = unchanged): clamp the far clip.
+    overlay.amend("ref/gl/gl_rmain.c", [
+        ("\tif( WORLDMODEL && FBitSet( RI.rvp.flags, RF_DRAW_WORLD ))\n\t\treturn gp_movevars->zmax * 1.73f;",
+         "\tif( WORLDMODEL && FBitSet( RI.rvp.flags, RF_DRAW_WORLD ))\n\t{\n\t\textern float HLP_GL_FarClip( float );\n\t\treturn HLP_GL_FarClip( gp_movevars->zmax * 1.73f );\n\t}")])
+    overlay.amend("engine/server/sv_frame.c", [
+        ("\t\t\tMSG_WriteDeltaEntity( oldent, newent, msg, false, player, sv.time, 0 );\n\t\t\toldindex++;",
+         "\t\t\tif( !sv_pocket_deltaskip.value || memcmp( oldent, newent, sizeof( *newent )))\n"
+         "\t\t\t\tMSG_WriteDeltaEntity( oldent, newent, msg, false, player, sv.time, 0 );\n\t\t\toldindex++;"),
+        ('#include "server.h"', '#include "server.h"\nCVAR_DEFINE_AUTO( sv_pocket_deltaskip, "1", 0, "skip the delta compare of entities whose state is unchanged" );')])
     if os.environ.get("HLP_DIAG_ENTS"):
         overlay.amend("engine/server/sv_frame.c", [("\tnewent = NULL;\n\toldent = NULL;\n\tnewindex = 0;",
             '    {static int hlp_max;if(to->num_entities>hlp_max){hlp_max=to->num_entities;Con_Printf("HLP_ENTS %d\\n",hlp_max);}}\n\tnewent = NULL;\n\toldent = NULL;\n\tnewindex = 0;')])
@@ -2993,7 +3068,7 @@ def source_lists(source, renderer="soft"):
                          "3rdparty/mainui/menus/dynamic/*.cpp", "3rdparty/mainui/model/*.cpp")}
 
 
-def build(source, output, cross, jobs, renderer="soft"):
+def build(source, output, cross, jobs, renderer="soft", pgo=None):
     source, output = source.resolve(), output.resolve()
     overlay, commit = configure(source, output, renderer)
     modules = source_lists(source, renderer)
@@ -3003,7 +3078,7 @@ def build(source, output, cross, jobs, renderer="soft"):
              "-fno-asynchronous-unwind-tables",
              "-fno-unwind-tables", "-fno-tree-loop-distribute-patterns", "-falign-functions=16",
              "-falign-loops=8", "-MMD", "-MP",
-             "-D__OPENFPGAOS__=1", "-include", str(output / "include/pocket_config.h")]
+             "-D__OPENFPGAOS__=1", "-include", str(output / "include/pocket_config.h")] + prefix_flags(output, pgo)
     includes = [output / "overlay/public", output / "overlay/3rdparty/library_suffix/include", output / "overlay/engine",
                 output / "overlay/engine/client", output / "include",
                 ROOT / "src/halflife/game", ROOT / "src/halflife/xash", ROOT / "src/halflife/platform", sdk / "include"]
@@ -3042,6 +3117,7 @@ def build(source, output, cross, jobs, renderer="soft"):
                 opts = ["-I" + str(output / "overlay/common"), *opts]
             if "bzip2" in original.parts: opts += ["-DBZ_NO_STDIO=1", "-DBZ_UNIX=1"]
             if module != "renderer": opts += size_flags(unit)
+            opts += module_pgo_flags(pgo, module)
             if "mpg123" in original.parts: opts += ["-DOPT_GENERIC=1", "-DREAL_IS_FLOAT=1"]
             compiler = cross + ("g++" if unit.suffix == ".cpp" else "gcc")
             opts = ([*cxx, *opts, "-std=gnu++11", "-fno-exceptions", "-fno-rtti"]
@@ -3056,7 +3132,11 @@ def build(source, output, cross, jobs, renderer="soft"):
                          # again: they let the final link drop unused renderer code and
                          # place the hot functions (src/halflife/hot_order.txt).
                          {"renderer": ["-O3", "-flto", "-flinker-output=nolto-rel",
-                                       "-ffunction-sections", "-fdata-sections"]})
+                                       "-ffunction-sections", "-fdata-sections",
+                                       # A -r link with -fprofile-generate would pull
+                                       # libgcov in; the final link supplies it.
+                                       *(f for f in module_pgo_flags(pgo, "renderer")
+                                         if not f.startswith("-fprofile-generate"))]})
     commands = sdk_modules.compile_commands(output, cross)
     write_changed(output / "compile_commands.json", json.dumps(commands, indent=2) + "\n")
     result = subprocess.run(["make", "-f", str(output / "Makefile"), f"-j{jobs}"], cwd=ROOT,
@@ -3091,8 +3171,9 @@ if __name__ == "__main__":
     parser.add_argument("--cross", default="riscv64-elf-")
     parser.add_argument("--renderer", choices=("soft", "gpu"), default="soft")
     parser.add_argument("--jobs", type=int, default=4)
+    pgo_arguments(parser)
     args = parser.parse_args()
     try:
-        build(args.source, args.output, args.cross, args.jobs, args.renderer)
+        build(args.source, args.output, args.cross, args.jobs, args.renderer, pgo_options(args))
     except (OSError, ValueError, RuntimeError) as error:
         raise SystemExit(str(error))

@@ -8,6 +8,7 @@
  * every character and its reduced versions. Without a place a body is posed by
  * the CPU for the whole level, so there must be room for what comes later. */
 #define HLP_RIG_CACHE 512u
+extern unsigned hlp_view_light_period; /* gl_pocket_viewlod (pocket_studio_lod.inc) */
 /* Per-normal chrome UVs of the chrome mesh being drawn (NULL otherwise). */
 static const float *hlp_studio_chrome;
 static float hlp_studio_chrome_s,hlp_studio_chrome_t;
@@ -47,7 +48,11 @@ static struct {
      * outside: view planes the whole bone is outside of; front: it lies in
      * front of the near plane; rect, z: its screen rectangle and distance then. */
     int partial;
-    struct {uint8_t outside,front;float rect[4],z[2];} bone[128];
+    /* refine (gl_pocket_viewlod, the view model): a bone that is not in front
+     * as a whole still gets its GPU matrix (posable), and a packet that the
+     * bone test sends to the CPU is tested on the box of its own vertices. */
+    int refine;
+    struct {uint8_t outside,front,posable;float rect[4],z[2];} bone[128];
     float bounds[2];
 } hlp_rig;
 /* The distinct bones of a packet in first-use order, per UV serial (unique to
@@ -63,7 +68,13 @@ static unsigned hlp_skin_pool_full;
 #define HLP_DETAIL 0
 #endif
 static unsigned hlp_skin_attempts,hlp_skin_reject[5];
-#define HLP_SKIN_REJECT(reason) do { if(HLP_DETAIL)hlp_skin_reject[reason]++; return 0; } while(0)
+/* Why a model did not fit the GPU rig as a whole (reason 1), counted always
+ * (HLP_SKIN_FIT at shutdown): no world matrix, a bone matrix too large or
+ * not finite, box out of the guard band (behind the eye or off screen), too
+ * near (under 32) or far (over 4096), too near for the vertex grid. */
+static unsigned hlp_skin_fit[6];
+static cvar_t *hlp_rigpartial_cv; /* gl_pocket_rigpartial: world models split by bones */
+#define HLP_SKIN_REJECT(reason) do { hlp_skin_reject[reason]++; return 0; } while(0)
 
 void HLP_GL_StudioRigReset(void)
 {
@@ -169,6 +180,45 @@ static int hlp_rig_packet_class(const hlp_array_packet *p,float z[2])
     if(outside)return -1;
     return front&&r[0]>-1000&&r[1]>-1000&&r[2]<1300&&r[3]<1300&&r[3]-r[1]<500;
 }
+/* gl_pocket_viewlod: the same test on the box of each bone's vertices in
+ * this packet rather than the box of all the bone's vertices. The weapon's
+ * arms reach behind the eye, but most of their packets lie in front. */
+static int hlp_rig_packet_refine(const hlp_array_packet *p,float z[2])
+{
+    float lo[HLP_CLASS_BONES][3],hi[HLP_CLASS_BONES][3];uint8_t list[HLP_CLASS_BONES];unsigned n=0;
+    for(unsigned i=0;i<p->count;i++){
+        const unsigned at=p->sources[i]&65535u,b=hlp_rig.bones[at];
+        const float *v=hlp_rig.positions+3*at;unsigned k=0;
+        while(k<n&&list[k]!=b)k++;
+        if(k==n){
+            if(n==HLP_CLASS_BONES||!hlp_rig.bone[b].posable)return 0;
+            list[n++]=b;for(unsigned c=0;c<3;c++)lo[k][c]=hi[k][c]=v[c];
+        }else for(unsigned c=0;c<3;c++){if(v[c]<lo[k][c])lo[k][c]=v[c];if(v[c]>hi[k][c])hi[k][c]=v[c];}
+    }
+    float r[4]={1e30f,1e30f,-1e30f,-1e30f};z[0]=1e30f;z[1]=0;
+    const float *mv=OFGL_MV;
+    for(unsigned j=0;j<n;j++){
+        const float *m=hlp_rig.matrices+list[j]*12;float c[3],e[3],at[3],ext[3];
+        for(unsigned k=0;k<3;k++){
+            const float *row=m+k*4,mid[3]={(lo[j][0]+hi[j][0])*0.5f,(lo[j][1]+hi[j][1])*0.5f,(lo[j][2]+hi[j][2])*0.5f};
+            c[k]=row[0]*mid[0]+row[1]*mid[1]+row[2]*mid[2]+row[3];
+            e[k]=fabsf(row[0])*((hi[j][0]-lo[j][0])*0.5f+0.02f)+fabsf(row[1])*((hi[j][1]-lo[j][1])*0.5f+0.02f)+
+                fabsf(row[2])*((hi[j][2]-lo[j][2])*0.5f+0.02f)+0.02f;
+        }
+        for(unsigned k=0;k<3;k++){
+            at[k]=mv[k]*c[0]+mv[4+k]*c[1]+mv[8+k]*c[2]+mv[12+k];
+            ext[k]=fabsf(mv[k])*e[0]+fabsf(mv[4+k])*e[1]+fabsf(mv[8+k])*e[2];
+        }
+        const float z0=-at[2]-ext[2],z1=-at[2]+ext[2];
+        if(!(z0>=ofgl_pc_near&&z1<=4096))return 0;
+        const float i0=1.0f/z0,i1=1.0f/z1,x0=(at[0]-ext[0])*ofgl_pc_xs,x1=(at[0]+ext[0])*ofgl_pc_xs;
+        const float y0=-(at[1]+ext[1])*ofgl_pc_ys,y1=-(at[1]-ext[1])*ofgl_pc_ys;
+        r[0]=fminf(r[0],ofgl_pc_xc+fminf(x0*i0,x0*i1));r[2]=fmaxf(r[2],ofgl_pc_xc+fmaxf(x1*i0,x1*i1));
+        r[1]=fminf(r[1],ofgl_pc_yc+fminf(y0*i0,y0*i1));r[3]=fmaxf(r[3],ofgl_pc_yc+fmaxf(y1*i0,y1*i1));
+        if(z0<z[0])z[0]=z0;if(z1>z[1])z[1]=z1;
+    }
+    return n&&r[0]>-1000&&r[1]>-1000&&r[2]<1300&&r[3]<1300&&r[3]-r[1]<500;
+}
 
 /* Clears depth behind the view model's submodel. Its triangles lie in the
  * convex hull of its bones' boxes; in front of the near plane the corners of
@@ -212,12 +262,13 @@ int HLP_GL_StudioRigBegin(const void *owner,const void *skeleton,unsigned frame,
     const uint8_t *bones,unsigned count,const float *matrices,unsigned numbones,float *output)
 {
     hlp_rig.active=hlp_rig.partial=hlp_view_rect_known=0;
-    if(HLP_DETAIL)hlp_skin_attempts++;
+    hlp_rig.refine=ofgl_view_scale!=1.0f&&hlp_view_light_period;
+    hlp_skin_attempts++;
     if(!hlp_skin_cv||!hlp_skin_cv->value||!hlp_gpu_cv->value||!ofgl_geometry_cv->value||
         !hlp_indexed_cv->value||!ofgl_supports(HLP_GPU_CAP_INDEXED_FETCH)||
         ofgl_depth_scale!=1||hlp_light_active||count<32)HLP_SKIN_REJECT(0);
     ofgl_prepare_projection();ofgl_world_prepare();
-    if(!ofgl_world_raw_matrix)HLP_SKIN_REJECT(1);
+    if(!ofgl_world_raw_matrix){hlp_skin_fit[0]++;HLP_SKIN_REJECT(1);}
     int cache=hlp_rig_geometry(positions,bones,count,numbones);if(cache<0)HLP_SKIN_REJECT(2);
     float lo[3]={1e30f,1e30f,1e30f},hi[3]={-1e30f,-1e30f,-1e30f};
     float box[128][2][3]; /* per used bone: center, extent */
@@ -231,7 +282,7 @@ int HLP_GL_StudioRigBegin(const void *owner,const void *skeleton,unsigned frame,
             e[k]=fabsf(r[0])*b->extent[0]+fabsf(r[1])*b->extent[1]+fabsf(r[2])*b->extent[2]+0.02f;
             ok&=(ofgl_finite(c[k])!=0)&(ofgl_finite(e[k])!=0)&!(fabsf(r[0])+fabsf(r[1])+fabsf(r[2])>4.0f);
         }
-        if(!ok)HLP_SKIN_REJECT(1);
+        if(!ok){hlp_skin_fit[1]++;HLP_SKIN_REJECT(1);}
         for(unsigned k=0;k<3;k++){
             if(c[k]-e[k]<lo[k])lo[k]=c[k]-e[k];if(c[k]+e[k]>hi[k])hi[k]=c[k]+e[k];
             box[j][0][k]=c[k];box[j][1][k]=e[k];
@@ -242,10 +293,24 @@ int HLP_GL_StudioRigBegin(const void *owner,const void *skeleton,unsigned frame,
     int bounds=ofgl_box_bounds(center,extent,range,range+1);
     if(bounds>=0&&(!(bounds&OFGL_BOUNDS_GUARD)||range[0]<32||range[1]>4096||
         8*fmaxf(fabsf(ofgl_pc_xs),fabsf(ofgl_pc_ys))/(256.0f*range[0])>1.0f/32)){
-        if(ofgl_view_scale==1.0f)HLP_SKIN_REJECT(1);
+        /* gl_pocket_rigpartial (default 0): a world model that does not fit
+         * as a whole (it reaches behind the eye, out of the guard band, or
+         * too close for the 1/256-unit vertex grid) is split by bones as the
+         * view model is: the bones that pass the whole-model tests on their
+         * own are skinned by the GPU, packets touching any other bone are
+         * posed on the CPU. 0 poses the whole model on the CPU. Off: in qsim
+         * the split costs more CPU than posing the whole model (xen +3%,
+         * grunts +1.6%, reception +13%), with only edge-pixel differences. */
+        if(ofgl_view_scale==1.0f){
+            hlp_skin_fit[!(bounds&OFGL_BOUNDS_GUARD)?2:range[0]<32||range[1]>4096?3:4]++;
+            if(!(hlp_rigpartial_cv&&hlp_rigpartial_cv->value))HLP_SKIN_REJECT(1);
+        }
         /* The view model. Its enlarged camera space keeps a bone in front of
          * the near plane accurate: the vertex grid is 1/256 unit at 4 units
-         * from the eye or farther, less than 1/8 pixel. */
+         * from the eye or farther, less than 1/8 pixel. A world bone needs the
+         * whole-model precision rule: the grid is under 1/32 pixel from
+         * z = 8 * 32 * max(xs, ys) / 256 on. */
+        const float zmin=ofgl_view_scale==1.0f?fmaxf(32.0f,fmaxf(fabsf(ofgl_pc_xs),fabsf(ofgl_pc_ys))):0.0f;
         range[0]=1e30f;range[1]=0;unsigned gpu=0;
         const float *mv=OFGL_MV;
         for(unsigned j=0;j<hlp_rig_cache[cache].used;j++){
@@ -264,8 +329,9 @@ int HLP_GL_StudioRigBegin(const void *owner,const void *skeleton,unsigned frame,
                 if(w->a*c[0]+w->b*c[1]+w->c*c[2]+w->e+ofgl_world_abs[k][0]*e[0]+
                    ofgl_world_abs[k][1]*e[1]+ofgl_world_abs[k][2]*e[2]<0)bone->outside|=1u<<k;
             }
-            bone->front=z0>=ofgl_pc_near&&z1<=4096;bone->z[0]=z0;bone->z[1]=z1;
-            if(!bone->front){for(unsigned k=0;k<4;k++)bone->rect[k]=0;continue;}
+            bone->front=z0>=ofgl_pc_near&&z0>=zmin&&z1<=4096;bone->z[0]=z0;bone->z[1]=z1;
+            bone->posable=bone->front||(hlp_rig.refine&&!(bone->outside&1u));
+            if(!bone->front){for(unsigned k=0;k<4;k++)bone->rect[k]=0;gpu+=bone->posable;continue;}
             float i0=1.0f/z0,i1=1.0f/z1,x0=(at[0]-ext[0])*ofgl_pc_xs,x1=(at[0]+ext[0])*ofgl_pc_xs;
             float y0=-(at[1]+ext[1])*ofgl_pc_ys,y1=-(at[1]-ext[1])*ofgl_pc_ys;
             bone->rect[0]=ofgl_pc_xc+fminf(x0*i0,x0*i1);bone->rect[2]=ofgl_pc_xc+fmaxf(x1*i0,x1*i1);
@@ -307,7 +373,7 @@ int HLP_GL_StudioRigBegin(const void *owner,const void *skeleton,unsigned frame,
     unsigned needed=0;
     for(unsigned j=0;j<hlp_rig_cache[cache].used;j++){
         unsigned b=hlp_rig_cache[cache].bounds[j].bone;
-        if(hlp_rig.partial&&!hlp_rig.bone[b].front)continue;
+        if(hlp_rig.partial&&!hlp_rig.bone[b].posable)continue;
         if(!(hlp_pose_tags[pose].ready[b/32]&(1u<<(b%32))))needed++;
     }
     if(needed>HLP_POSE_MATRICES-hlp_pose_matrix_count){hlp_skin_pool_full++;HLP_SKIN_REJECT(3);}
@@ -322,7 +388,7 @@ int HLP_GL_StudioRigBegin(const void *owner,const void *skeleton,unsigned frame,
     for(unsigned j=0;j<hlp_rig_cache[cache].used;j++){
         unsigned b=hlp_rig_cache[cache].bounds[j].bone;
         if(hlp_pose_tags[pose].ready[b/32]&(1u<<(b%32)))continue;
-        if(hlp_rig.partial&&!hlp_rig.bone[b].front)continue;
+        if(hlp_rig.partial&&!hlp_rig.bone[b].posable)continue;
         unsigned slot=hlp_pose_matrix_count++;
         const float *m=matrices+b*12;uint32_t *w=hlp_pose_words[slot];
         float value[12];int ok=1;
@@ -364,6 +430,7 @@ static int hlp_studio_skin_packet(const hlp_topology_entry *e,const hlp_array_pa
     float near_far[2]={hlp_rig.bounds[0],hlp_rig.bounds[1]};
     if(hlp_rig.partial){
         int kind=hlp_rig_packet_class(p,near_far);
+        if(!kind&&hlp_rig.refine)kind=hlp_rig_packet_refine(p,near_far);
         if(kind<=0)return kind<0;
     }
     ofgl_tex_t *image=hlp_bound_image();

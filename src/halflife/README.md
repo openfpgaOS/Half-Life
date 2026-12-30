@@ -100,6 +100,40 @@ upstream behavior. This allows comparisons in the same build:
 The default is `sv_fps 0`, one physics step per rendered frame of up to
 `sv_pocket_maxticks` × 40 ms. `sv_fps 25` restores the fixed step.
 
+Five defaults trade a picture change that is hard to see at 320×240 for
+2–11% of a frame in the simulator's scenes. Under 1% of pixels change, mostly
+lighting edges moved by one lightmap texel:
+
+| Default | Effect | Exact value |
+| --- | --- | --- |
+| `gl_pocket_lightmaps 7` | No grazing-angle limit for single-pass lightmaps | `6` |
+| `gl_pocket_lmedge 0` | Edge-on faces single pass too | `1` |
+| `gl_pocket_lmwarm 4096` | Lightmap atlas warmed faster after a load | `0` |
+| `gl_pocket_lightlod 2` | Models under about 96 pixels lit every other frame | `0` |
+| `gl_pocket_lodbias 2` | Coarser meshes at mid distance | `1` |
+
+The exact values give the 0.5.2 picture.
+
+Two options for firefights are off by default (exact). They are not archived
+to `config.cfg`, so they apply only while they are in `ARGS=`:
+
+| Option | Effect |
+| --- | --- |
+| `gl_pocket_viewlod 1` | The weapon in view keeps its lighting, muzzle-flash light and chrome for two frames. Arm parts in front of the eye are skinned by the GPU instead of posed and clipped by the CPU |
+| `gl_pocket_viewlod 2` | As 1, with the lighting refreshed every fourth frame |
+| `cl_pocket_blood 1` | Half of the blood drops of each hit |
+| `cl_pocket_blood 2` | A quarter of the drops, which disappear twice as fast |
+| `cl_pocket_blood 3` | No drops. The blood spray of each hit stays |
+
+In the simulator, `gl_pocket_viewlod 1` and `2` save 0.9% and 1.5% of the
+`combat` scene and 0.7% and 0.9% of the `grunts` firefight, which
+`cl_pocket_blood 1`, `2` and `3` make 5%, 12% and 16% faster: the drops are
+most of the temporary entities of a fight. A drop that is left out still
+draws its random numbers, so a fight plays out as before until the pool of
+500 temporary entities is full (in `grunts` it fills even without the
+option). The weapon models have no coarser mesh: their texture seams leave
+the mesh reducer under 3% of the triangles to remove.
+
 ## Renderer
 
 Xash's GL renderer runs on a small GL 1 adapter derived from the Quake II
@@ -208,6 +242,58 @@ python3 tools/benchmark_renderer.py --help      # per-map CPU cost and image dif
 Simulator cycle counts exclude GPU latency, SDRAM contention and SD timing, so
 they rank changes but do not predict Pocket frame rates. Physical timing, the
 display and a full campaign playthrough are outside these tests.
+
+## Profile-guided build
+
+GCC profile-guided optimization (`-fprofile-use`) lowers the simulated CPU
+time of the six `measure_cpu_workloads.py` scenes by 3.8–6.9 %. The normal
+build does not use it; this command builds it from scratch with the host
+toolchain:
+
+```sh
+make -C src/halflife pgo JOBS=16 USE_SDK_CONTAINER=0   # tools/pgo.py all
+```
+
+It writes `build/pgo/halflife-gpu-pgo.elf` and the profile under
+`build/pgo/profile` (one `.gcda` per unit and `manifest.json`).
+`pgo-train` and `pgo-build` run the two halves; the build alone reuses
+the saved profile. Objects, maps and ELFs stay under `build/pgo`, so the
+normal build is unaffected. `PGO=generate|use` on `make elf` selects the
+modes directly (`port.mk`).
+
+- **Training:** `PGO=generate` adds `-fprofile-generate
+  -fprofile-info-section`. Nothing is registered at start-up.
+  `platform/pgo_dump.c` serializes the counters at exit with libgcov's
+  `__gcov_info_to_gcda` and prints them as hex `HLP_PGO` lines, which qsim
+  copies into `console.log`. `tools/pgo.py` decodes them, merges the runs
+  with `gcov-tool merge-stream` and fills in the object summary, which this
+  path leaves empty (GCC 16's LTO crashes on an empty one).
+- **Memory:** instrumentation adds about 7.6 MiB, more than the heaviest
+  levels leave free. The modules are instrumented in four partitions
+  (renderer+filesystem, engine, server, client+menu+port) that play the same
+  ten workloads. A run fails if `HLP_MEM` reports any allocation failure.
+  Training builds keep the `OF_FASTTEXT` code in SDRAM.
+- **Workloads:** none of the measured frames. They use the tram after
+  `c0a0`, the sweep's control and combat inputs on `t0a0` and `c1a1`,
+  soldiers fighting in `c2a5`, `c1a2`, `c4a1`, `c4a2`, `c3a2`, `c2a4` and
+  the sweep's chapter script with level changes and saves.
+- **Optimized build:** `-fprofile-use -fprofile-partial-training
+  -fprofile-correction`, so code the training never ran is still optimized
+  for speed. The profile makes GCC inline, unroll and clone the renderer's
+  `OF_FASTTEXT` kernels from 13 KiB to 23 KiB, over the 14 KiB BRAM.
+  `PGO_RENDERER_USE_FLAGS` limits this for the renderer only.
+  `cold_units.txt`, `hot_order.txt` and the data pinning apply unchanged.
+- `tools/pgo.py build` removes the objects first, because a new profile
+  does not make units rebuild. After a source change, `-fprofile-use` stops
+  with coverage-mismatch errors on the changed functions; run `make pgo`
+  again. Training and builds are deterministic: the same tree gives the
+  same `.gcda` files and the same ELF.
+- Without `-fprofile-partial-training` the scenes run as fast (−5.85 %
+  against −5.82 % on average) and the image is 250 KB smaller. Code the
+  training missed would then be optimized for size. Regenerating
+  `hot_order.txt` from the PGO build (`tools/pgo.py order`) changed the
+  scenes by −0.3 to +0.3 %. `-freorder-blocks-and-partition` does not link:
+  cold parts land out of `jal` range of their functions.
 
 ## Sources and licenses
 

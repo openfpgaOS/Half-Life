@@ -2399,7 +2399,10 @@ ofgl_begin3d(const ofq2_texture_t **out_tex, float *out_tw, float *out_th, int c
 		/* Deferred 2D quads draw first; keep this caller's batch flags. */
 		int saved_bounds = ofgl_draw_bounds_valid, saved_world = ofgl_world_draw_valid;
 		ofgl_draw_bounds_valid = ofgl_world_draw_valid = 0;
+		uint32_t saved_material = hlp_mat_flags; /* 2D quads are never shaded */
+		hlp_mat_flags = 0;
 		hlp_quad_flush();
+		hlp_mat_flags = saved_material;
 		ofgl_draw_bounds_valid = saved_bounds;
 		ofgl_world_draw_valid = saved_world;
 	}
@@ -2679,6 +2682,7 @@ ofgl_end3d(void)
 	/* Publish this batch so the GPU rasterises it while the CPU builds the
 	 * next one; without a kick the ring only drains when it fills. */
 	OFQ2_Kick();
+	hlp_mat_flags = 0; /* a material (pocket_gl_fragment.inc) lasts one batch */
 }
 
 /* A BSP polygon owns this cache for its whole model lifetime. The immutable
@@ -3275,6 +3279,19 @@ OFGL_DrawWorldPolys(ofgl_world_poly_t *const *polys, int count)
 		(ofgl_tex2d_enabled&&ofgl_texenv_mode(0)==GL_REPLACE))?255:(uint8_t)(ofgl_cur_color[3]*255.0f+0.5f)};
 	if(hlp_alpha_discard(&opaque,&opaque,&opaque)){hlp_lm_draw=0;HLP_GPU_LightmapIntent(0,0,0);ofgl_end3d();return;}
 	unsigned multiply=hlp_fragment_enabled()&&hlp_fragment_blend_mode()>=3;
+	ofgl_world_material_t material;
+	ofgl_world_material_state(&material, tw, th);
+	/* A constant glColor (kRenderTransColor and other render-colour brush
+	 * entities) changes every vertex word of a face drawn in another colour
+	 * as well, which ends its SDRAM fetch and can drain the GPU. The material
+	 * shader tints instead: the words stay white. Not for the lightmap pass
+	 * (multiply: its words never change) or the CPU rasterizer. */
+	if(material.block<0&&material.colour!=0xffff&&!multiply&&!hlp_light_active&&
+	   !hlp_batch_cpu_reason&&hlp_fragment_enabled()&&hlp_shader_on()){
+		hlp_mat_flags=HLP_SHADER_TINT;hlp_mat_tint=material.colour;
+		material.colour=0xffff;material.version=0xffff;
+		ofgl_batch_alpha=-1; /* the next surface state carries the program */
+	}
 	int geometry = ofgl_batch_world && hlp_gpu_offset_supported() && !hlp_cpu_required(&opaque,&opaque,&opaque) &&
 		(!ofgl_blend_on||hlp_light_active||multiply||hlp_alpha_enabled());
 	if(geometry){
@@ -3287,8 +3304,6 @@ OFGL_DrawWorldPolys(ofgl_world_poly_t *const *polys, int count)
 	unsigned cull = ofgl_cull_on ?
 		((ofgl_cull_face == GL_FRONT) == (ofgl_front_face == GL_CCW) ? 1u : 2u) : 0u;
 	ofgl_array_t saved = ofgl_va_vertex;
-	ofgl_world_material_t material;
-	ofgl_world_material_state(&material, tw, th);
 	const unsigned fetch_ok = ofgl_supports(HLP_GPU_CAP_FETCH) && hlp_fetch_cv->value;
 	/* Bias/offset state changes only on CPU triangles: re-arm after those. */
 	int offset_ready = 0;
@@ -4823,7 +4838,16 @@ HLP_GL_Init(void *win)
 	hlp_frame_histogram_reset(&hlp_frame_hist);
 	hlp_profile_mode=0;
 	hlp_fragment_cv = Cvar_Get("gl_pocket_fragment", "1", 0);
-	hlp_light_cv = Cvar_Get("gl_pocket_lightmaps", "6", 0);
+	hlp_light_cv = Cvar_Get("gl_pocket_lightmaps", "7", 0);   /* 7: no grazing limit (6: the old limit) */
+	hlp_shader_cv = Cvar_Get("gl_pocket_shader", "1", 0); /* material shader (OS30_SHADER cores) */
+	hlp_fade_cv = Cvar_Get("gl_pocket_fadetint", "1", 0); /* screen fade as the shader's post tint */
+	hlp_queue_cv = Cvar_Get("gl_pocket_queue", "2", 0); /* GPU software queue: 0 off, 1 on, 2 auto */
+	hlp_rigpartial_cv = Cvar_Get("gl_pocket_rigpartial", "0", 0); /* GPU skinning of world models by bones (slower in qsim) */
+	/* Picture-changing experiments, all off by default */
+	hlp_lmwarm_cv = Cvar_Get("gl_pocket_lmwarm", "4096", 0);   /* lightmap atlas rows warmed a frame (0: the old 128) */
+	hlp_lmedge_cv = Cvar_Get("gl_pocket_lmedge", "0", 0);   /* 0: edge-on faces single pass too (1: the old two-pass rule) */
+	hlp_farclip_cv = Cvar_Get("gl_pocket_farclip", "0", 0); /* far clip distance in units (0: the map's) */
+	hlp_lightlod_cv = Cvar_Get("gl_pocket_lightlod", "2", 0); /* models under ~96 px lit every other frame (0: every frame) */
 	hlp_weapon_cv = Cvar_Get("gl_pocket_weapon", "1", 0);
 	hlp_clear_cv = Cvar_Get("gl_pocket_clear", "0", 0);
 	Cvar_Get("gl_pocket_watermesh", "1", 0); /* read at map load (GL_SubdivideSurface) */
@@ -4906,12 +4930,24 @@ HLP_GL_Init(void *win)
 	return true;
 }
 
+/* gl_pocket_farclip (experiment): R_GetFarClip's distance, clamped. The
+ * frustum's far plane then culls world nodes, surfaces and entities beyond
+ * it: a clean cut-off to the clear colour, no fog. */
+float HLP_GL_FarClip(float far)
+{
+    const float limit=hlp_farclip_cv?hlp_farclip_cv->value:0.0f;
+    return limit>0.0f&&limit<far?limit:far;
+}
 static void hlp_gl_acquire(void)
 {
     uint32_t started=hlp_profile_enabled()?of_time_us():0;
     /* The kernel waits for the flip fence without pumping the SDK queue: the
      * CMD_FLIP (and everything before it) must be in the ring first. */
-    OFQ2_QueueDrain();
+    {
+        /* gl_pocket_queue: 0 off, 1 on, 2 auto (of_gpu.h OF_GPU_QUEUE_*) */
+        int mode=hlp_queue_cv?(int)hlp_queue_cv->value:2;
+        OFQ2_QueueFrame(mode<0||mode>2?2:mode);
+    }
     uint32_t drained=hlp_pacing_enabled()?of_time_us():0;
     int next=hlp_take_buffer(&hlp_early,hlp_flip_index,hlp_flip_fence);
     if(hlp_profile_enabled()){
@@ -5039,6 +5075,7 @@ HLP_GL_Shutdown(void)
     Com_Printf("HLP_TOPOLOGY_STATS hits=%u builds=%u bytes=%u exhausted=%u\n",hlp_topology_hits,hlp_topology_builds,hlp_topology_bytes,hlp_topology_exhausted);
 	hlp_world_flush();
 	int fragment_capability=OFQ2_Supports(HLP_GPU_CAP_FRAGMENT);
+	int shader_capability=OFQ2_Supports(HLP_GPU_CAP_SHADER);
 	/* The renderer is recreated by vid_restart. Drain before freeing any
 	 * memory referenced by the GPU, including SDRAM textures and depth. */
 	OFQ2_Shutdown();
@@ -5054,10 +5091,21 @@ HLP_GL_Shutdown(void)
 	Com_Printf("HLP_GEOMETRY_STATS triangles=%u cached_polygons=%u\n",hlp_geometry_triangles,hlp_geometry_builds);
 	Com_Printf("HLP_TRANSFORM_STATS batches=%u indexed_batches=%u vertices=%u\n",hlp_raw_batches,hlp_array_batches,hlp_raw_vertices);
     Com_Printf("HLP_SKIN_STATS gpu_vertices=%u cpu_fallback_vertices=%u copies=%u\n",hlp_skin_vertices,hlp_skin_fallback_vertices,hlp_skin_copies);
+    Com_Printf("HLP_SKIN_FIT attempts=%u state=%u fit=%u geometry=%u pool=%u range=%u no_world=%u bone_matrix=%u guard=%u near_far=%u grid=%u\n",
+        hlp_skin_attempts,hlp_skin_reject[0],hlp_skin_reject[1],hlp_skin_reject[2],hlp_skin_reject[3],hlp_skin_reject[4],
+        hlp_skin_fit[0],hlp_skin_fit[1],hlp_skin_fit[2],hlp_skin_fit[3],hlp_skin_fit[4]);
 	Com_Printf("HLP_LIGHTMAP_STATS gpu_passes=%u composite_pixels=%u\n",hlp_light_passes,hlp_light_pixels_blended);
 	Com_Printf("HLP_QUAD_STATS batches=%u merged=%u\n",hlp_quad_batches,hlp_quad_merged);
+	Com_Printf("HLP_LM_REASONS lit=%u decal_near=%u entity=%u decals=%u dynamic=%u class=%u state=%u texture=%u atlas=%u uncached=%u block=%u graze_block=%u graze_page=%u\n",
+		hlp_gc_stat[8],hlp_gc_stat[7],hlp_gc_stat[9],hlp_gc_stat[10],hlp_gc_stat[11],hlp_gc_stat[12],hlp_gc_stat[13],hlp_gc_stat[14],
+		hlp_gc_stat[15],hlp_gc_stat[16],hlp_gc_stat[22],hlp_gc_stat[24],hlp_gc_stat[26]);
+	{ uint32_t q[2]; OFQ2_QueueCounters(q); Com_Printf("HLP_QUEUE_STATS frames_on=%u switches=%u\n",q[0],q[1]); }
 	Com_Printf("HLP_FRAGMENT_STATS capability=%d fog_uploads=%u blend_states=%u\n",
 		fragment_capability,hlp_fragment_uploads,hlp_fragment_blends);
+	if(shader_capability) /* material shader cores only: the release console is unchanged */
+		Com_Printf("HLP_SHADER_STATS fog=%u lit=%u material=%u legacy=%u gl_fog=%u gl_fog_gpu=%u single_pass=%u fade_tinted=%u fade_quads=%u fade_mismatch=%u fade_multiply=%u\n",
+			hlp_shader_stat[0],hlp_shader_stat[1],hlp_shader_stat[2],hlp_shader_stat[3],
+			hlp_shader_stat[4],hlp_shader_stat[5],hlp_gc_stat[8],hlp_post_stat[0],hlp_post_stat[1],hlp_post_stat[2],hlp_post_stat[3]);
 	hlp_zone_set_reclaimer(NULL);
 	Com_Printf("HLP_LITCACHE_STATS hits=%u builds=%u pressure_reclaims=%u\n",hlp_lit_hits,hlp_lit_builds,hlp_lit_reclaims);
 	Com_Printf("HLP_FALLBACK_STATS no_gpu=%u fog=%u depth=%u blend=%u gradient=%u alpha_test=%u npot=%u texture_alpha=%u no_blend=%u fast_pixels=%u\n",

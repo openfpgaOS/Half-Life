@@ -63,6 +63,13 @@ void HLP_GL_LightmapTouch(int texnum, int x, int y, int w, int h);
  * The values 6 and 7 are answered as 1 here: they only widen (6) or remove (7)
  * the GL layer's grazing limit for block faces (pocket_gl_lmunit.inc). */
 int HLP_GL_LightmapMode(void);
+/* Per entity and frame, before HLP_GL_LightmapMode: can faces lit with this
+ * gl_overbright setting be drawn in one pass? 1 with overbright (the unit
+ * doubles), with it off only on a material-shader core (LIGHTMAP x1). */
+int HLP_GL_LightmapScale(int overbright, const float *fog);
+/* fog: RI.fogColor, the colour a fogged face drawn in one pass takes (the
+ * material shader fogs it once; upstream fogs each pass with a colour worked
+ * out for the pass count). */
 
 /* Mark one actual generic submission as BSP world geometry so raw GPU surfaces
  * and their CPU neighbours use identical original-vertex screen/depth values.

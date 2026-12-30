@@ -30,6 +30,11 @@ typedef struct {
      * pays only while unchanged packets are found: after a version without
      * one, skip tracking for backoff versions (raising floor). */
     unsigned floor,kept,failed,skip,backoff;
+    /* frame: tr.framecount of the last lighting; local: that light included
+     * local lights or was lent stale, so it does not match its key. */
+    unsigned frame,local;
+    /* This draw lent stale light: its chrome coordinates are the stored ones too. */
+    unsigned chrome_stale;
     uint16_t chrome_range[HLP_LIGHT_CHROME_RANGES][2]; /* first normal, count */
     unsigned chrome_bones,chrome_key_valid,chrome_key_pending,chrome_key_capacity;
     uint8_t chrome_bone[HLP_LIGHT_BONES];uint32_t *chrome_key;
@@ -49,6 +54,34 @@ static struct {
     void *lent,*orphan;
 } hlp_light;
 
+/* Light refresh rate by size (gl_pocket_lightlod, default 2: up to 0.9% of a
+ * frame in the qsim fight scenes; part of the default speed set). A far model
+ * (LOD level 2: under about 56 pixels at 320x240, the studio LOD policy) is
+ * lit on every other frame, alternating by entity; in between it keeps the
+ * light of the previous frame, local lights (muzzle flashes) included, and
+ * its GPU skin packets keep their colour words. Bones, positions and
+ * everything else are this frame's. 0 lights every model every frame. */
+extern unsigned hlp_lod_level_now;
+static cvar_t *hlp_lightlod_cv;
+static struct {unsigned eligible,stale,local,frame,stale_hits,view;} hlp_light_lod;
+/* gl_pocket_viewlod (pocket_studio_lod.inc): the view model keeps its light,
+ * local lights and chrome coordinates for this many frames. */
+extern unsigned hlp_view_light_period;
+int HLP_GL_StudioLightLOD(int entity,int frame,int local)
+{
+    if(!hlp_lightlod_cv)hlp_lightlod_cv=Cvar_Get("gl_pocket_lightlod","2",0);
+    hlp_light_lod.frame=(unsigned)frame;hlp_light_lod.local=local!=0;
+    /* 1: LOD level 2 (default), 2: from LOD level 1 (under about 96 pixels) */
+    const float v=hlp_lightlod_cv->value;
+    /* 3 (experiment): every model */
+    hlp_light_lod.eligible=v>0.0f&&(v>=3.0f||hlp_lod_level_now>=(v>=2.0f?1u:2u));
+    hlp_light_lod.stale=hlp_light_lod.eligible&&(((unsigned)entity+(unsigned)frame)&1u);
+    hlp_light_lod.view=hlp_view_light_period;
+    if(hlp_light_lod.view){
+        hlp_light_lod.eligible=1;hlp_light_lod.stale=(unsigned)frame%hlp_light_lod.view!=0;
+    }
+    return hlp_light_lod.eligible;
+}
 static void hlp_light_reset(void)
 {
     for(unsigned i=0;i<HLP_LIGHT_STREAMS;i++){
@@ -98,6 +131,7 @@ float *HLP_GL_StudioLightCache(const void *entity,const void *header,const void 
         if(t->id&&t->header==header&&t->count==count){s=t;break;}
     }
     if(s&&s->unusable)return NULL;
+    if(s)s->chrome_stale=0;
     if(s&&(s->chrome_ranges!=chromes||memcmp(s->chrome_range,chrome,chromes*4))){
         s->chrome_ranges=chromes;memcpy(s->chrome_range,chrome,chromes*4);s->chrome_init=1;
     }
@@ -107,8 +141,15 @@ float *HLP_GL_StudioLightCache(const void *entity,const void *header,const void 
     if(same_shape){
         int equal=hlp_words_sync(s->key,key,key_words);
         equal&=hlp_words_sync(s->key+HLP_LIGHT_KEY_WORDS,vectors,3*numbones);
-        if(equal&&s->valid&&s->gamma==g){
+        if(equal&&s->valid&&s->gamma==g&&!s->local&&!hlp_light_lod.local){
             s->age=++hlp_light.age;hlp_light.cur=s;hlp_light.hits++;hlp_light.lent=s->memory;*hit=1;
+            return s->light;
+        }
+        /* Light LOD: the previous frame's light, once (the stored key is
+         * this frame's now, so the light no longer matches it). */
+        if(hlp_light_lod.stale&&s->valid&&s->gamma==g&&(!chromes||hlp_light_lod.view)&&
+           (s->frame+1u==hlp_light_lod.frame||(hlp_light_lod.view&&hlp_light_lod.frame-s->frame<hlp_light_lod.view))){
+            s->local=1;s->chrome_stale=chromes!=0;s->age=++hlp_light.age;hlp_light.cur=s;hlp_light_lod.stale_hits++;hlp_light.lent=s->memory;*hit=1;
             return s->light;
         }
         synced=1;
@@ -142,6 +183,7 @@ float *HLP_GL_StudioLightCache(const void *entity,const void *header,const void 
         for(unsigned i=0;i<count;i++)if(normbone[i]>=numbones){s->unusable=1;return NULL;}
     }
     s->valid=0;s->version++;s->gamma=g;s->key_words=key_words;s->numbones=numbones;
+    s->frame=hlp_light_lod.frame;s->local=hlp_light_lod.local;
     if(!synced){memcpy(s->key,key,key_words*4);memcpy(s->key+HLP_LIGHT_KEY_WORDS,vectors,12*numbones);}
     s->age=++hlp_light.age;hlp_light.cur=s;hlp_light.lent=s->memory;
     return s->light;
@@ -256,9 +298,12 @@ int HLP_GL_StudioChromeCache(const uint8_t *normbone,const float *origin,const f
     for(unsigned j=0;j<s->chrome_bones;j++)if(ages[s->chrome_bone[j]]==counter){s->chrome_key_valid=0;return 0;}
     uint32_t *key=s->chrome_key;const uint32_t *o=(const uint32_t *)origin,*v=(const uint32_t *)right;
     const uint32_t *m=(const uint32_t *)transforms;
-    int same=s->chrome_key_valid&&!s->chrome_init&&
-        !((key[0]^o[0])|(key[1]^o[1])|(key[2]^o[2])|(key[3]^v[0])|(key[4]^v[1])|(key[5]^v[2]));
-    for(unsigned j=0;same&&j<s->chrome_bones;j++)same=!hlp_words_differ(key+6+12*j,m+12*s->chrome_bone[j],12);
+    /* gl_pocket_viewlod: with stale light, the stored coordinates whatever the inputs. */
+    const int stale=s->chrome_stale&&s->chrome_key_valid&&!s->chrome_init;
+    s->chrome_stale=0;
+    int same=stale||(s->chrome_key_valid&&!s->chrome_init&&
+        !((key[0]^o[0])|(key[1]^o[1])|(key[2]^o[2])|(key[3]^v[0])|(key[4]^v[1])|(key[5]^v[2])));
+    for(unsigned j=0;same&&!stale&&j<s->chrome_bones;j++)same=!hlp_words_differ(key+6+12*j,m+12*s->chrome_bone[j],12);
     if(same){
         const uint32_t *old=s->chrome;uint32_t *out=(uint32_t *)chrome;
         for(unsigned r=0;r<s->chrome_ranges;r++)

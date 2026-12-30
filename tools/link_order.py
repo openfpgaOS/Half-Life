@@ -87,6 +87,23 @@ def pin_data(text):
     return text
 
 
+def gcov_info(text):
+    """Layout of a PGO training build (src/halflife/port.mk PGO=generate).
+
+    GCC puts one pointer per instrumented unit in .gcov_info and nothing
+    references them, so they are kept here and bounded for
+    src/halflife/platform/pgo_dump.c, inside .text ahead of the pinned data
+    run. Instrumented OF_FASTTEXT code no longer fits the BRAM, so it joins
+    .text as well: placement only, which the counters do not see.
+    """
+    every = "        *(.text*)\n"
+    if text.count(every) != 1:
+        raise ValueError("SDK linker script changed; review tools/link_order.py gcov_info")
+    return text.replace(every, "        *(.app_fasttext*)\n        *(.app_fastrodata*)\n" + every +
+                        "        . = ALIGN(4);\n        __gcov_info_start = .;\n"
+                        "        KEEP(*(.gcov_info))\n        __gcov_info_end = .;\n")
+
+
 def script(args):
     text = args.sdk_script.read_text()
     hot = "".join(f"        {pattern(e)}\n" for e in entries(args.order))
@@ -94,6 +111,8 @@ def script(args):
     if text.count(anchor) != 1:
         raise ValueError("SDK linker script changed; review tools/link_order.py")
     text = text.replace(anchor, anchor + hot)
+    if args.gcov_info:
+        text = gcov_info(text)
     text = pin_data(text)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(text)
@@ -207,6 +226,7 @@ def main():
     s.add_argument("--sdk-script", type=Path, required=True)
     s.add_argument("--order", type=Path)
     s.add_argument("--out", type=Path, required=True)
+    s.add_argument("--gcov-info", action="store_true", help="keep and bound .gcov_info (PGO training build)")
     s.set_defaults(run=script)
     p = sub.add_parser("profile")
     p.add_argument("--map", type=Path, required=True)

@@ -23,6 +23,14 @@ CASES={
  'reception_turn':dict(script='src/halflife/tests/gameplay/reception_turn.cfg',frames=220,prefix=40),
  'grunts':dict(script='src/halflife/tests/gameplay/grunts.cfg',frames=300,prefix=80),
 }
+# Fogged views for the material shader (GL fog returns on OS30_SHADER cores).
+CASES.update({
+ 'underwater':dict(script='src/halflife/tests/gameplay/underwater.cfg',frames=120,prefix=40),
+ 'xen_water':dict(script='src/halflife/tests/gameplay/xen_water.cfg',frames=120,prefix=40),
+ # Screen fades (env_fade): tint, fade out to black, grey and coloured modulate; and one under fog.
+ 'fade':dict(script='src/halflife/tests/gameplay/fade.cfg',frames=420,prefix=40),
+ 'fade_water':dict(script='src/halflife/tests/gameplay/fade_water.cfg',frames=160,prefix=40),
+})
 STEADY_CASES=list(CASES)
 CASES.update({
  'save_late':dict(nv='build/perf-lobby/pocket-nv-original',script='src/halflife/tests/gameplay/save_late.cfg',frames=120,prefix=40),
@@ -54,10 +62,10 @@ def run(args,name,elf):
   result=folder/label;result.mkdir();nv=folder/(label+'-nv')
   if cfg.get('nv'):shutil.copytree(ROOT/cfg['nv'],nv)
   else:nv.mkdir()
-  command='-pocket-report 20 +host_framerate 0.1 +gl_pocket_profile 0 '+cfg.get('command','+exec pocket-chapter.cfg')
+  command='-pocket-report 20 +host_framerate 0.1 +gl_pocket_profile 0 '+args.extra+cfg.get('command','+exec pocket-chapter.cfg')
   cmd=[str(args.qsim),str(elf),'--app',str(ROOT/'src/halflife/tests/engine.app'),'--data-dir',str(data),'--nv-dir',str(nv),
    '--out',str(result),'--args',command,'--clock-quantum','20000','--mem','strict','--seed-mem','197',
-   '--gpu-sched','lazy','--frames',str(n),'--max-insns','15000000000','--ppm-every','40','--profile','--quiet']
+   '--gpu-sched','lazy','--frames',str(n),'--max-insns','15000000000','--ppm-every',str(args.ppm_every),'--profile','--quiet']
   if cfg.get('controls'):cmd+=['--input-script',str(ROOT/cfg['controls'])]
   commands.append(cmd)
   with (result/'runner.log').open('w') as log:subprocess.run(cmd,stdout=log,stderr=subprocess.STDOUT,check=True,timeout=300)
@@ -67,6 +75,8 @@ def run(args,name,elf):
   c=(result/'console.log').read_text()
   assert not any(t in c for t in ('Host Error:','Xash Error:','HLP_ERROR','HLP_SAVE_ERROR'))
  w=window(folder);w.update(case=name,qsim_sha256=sha(args.qsim),commands=commands)
+ steady=rows(folder/'full/frames.csv')[w['prefix_frames']:]
+ w.update({'mean_'+k:sum(int(r[k]) for r in steady)/len(steady) for k in ('gpu_cmd_words','gpu_pixels','insns')})
  (folder/'window.json').write_text(json.dumps(w,indent=2)+'\n')
  if args.record_only:
   print(name,'recorded',round(w['mean_cycles']),'modeled cycles/frame',flush=True)
@@ -112,6 +122,8 @@ def main():
  p.add_argument('--baseline',type=Path,default=ROOT/'build/bottleneck-audit/resources');p.add_argument('--out',type=Path,required=True)
  p.add_argument('--cases',nargs='+',choices=list(CASES),default=STEADY_CASES);p.add_argument('--jobs',type=int,default=2)
  p.add_argument('--record-only',action='store_true',help='record frozen controls without comparing a prior run')
+ p.add_argument('--ppm-every',type=int,default=40,help='capture interval (frames)')
+ p.add_argument('--extra',default='',help='console arguments put in front of each case (e.g. "+gl_pocket_shader 0 ")')
  p.add_argument('--allow-command-changes',action='store_true',help='allow command batching changes; every pixel/depth hash and pixel count must still match')
  args=p.parse_args();args.out=args.out.resolve();args.qsim=args.qsim.resolve();args.baseline=args.baseline.resolve()
  sources=[ROOT/'tools/build_xash.py',ROOT/'tools/measure_cpu_workloads.py']

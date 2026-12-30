@@ -25,8 +25,13 @@ static void HLP_StudioPreloadRig(const studiohdr_t *h,const mstudiomodel_t *m)
         (const byte *)h+m->vertinfoindex,m->numverts,h->numbones);
 }
 
+static cvar_t *hlp_lodbias_cv,*hlp_viewlod_cv;
 void HLP_GL_StudioLODInit(void)
-{ hlp_lod_cv=gEngfuncs.Cvar_Get("gl_pocket_lod","1",0,"distance-based character meshes"); }
+{
+    hlp_viewlod_cv=gEngfuncs.Cvar_Get("gl_pocket_viewlod","0",0,"cheaper first-person weapon: 1 light and chrome every other frame, GPU-skinned arms; 2 light every fourth frame (0: exact)");
+    hlp_lod_cv=gEngfuncs.Cvar_Get("gl_pocket_lod","1",0,"distance-based character meshes");
+    hlp_lodbias_cv=gEngfuncs.Cvar_Get("gl_pocket_lodbias","2",0,"models are taken this many times farther for the mesh LOD (1: exact; 2: default, coarser meshes at mid distance)");
+}
 int HLP_GL_StudioLODReclaimable(void){return hlp_lod_bytes&&!hlp_lod_busy;}
 unsigned HLP_GL_StudioLODBytes(void){return hlp_lod_bytes;}
 void HLP_GL_ReleaseStudioLOD(void)
@@ -94,8 +99,26 @@ void HLP_GL_PrepareStudioLOD(void)
     hlp_lod_busy--;
 }
 
+/* LOD level of the model being drawn (0: full detail or not looked at), for
+ * the light refresh rate (HLP_GL_StudioLightLOD, pocket_studio_stream.inc). */
+unsigned hlp_lod_level_now;
+/* gl_pocket_viewlod (default 0, exact), the first-person weapon model. The
+ * existing mesh reducer cannot coarsen it: its seams lock almost every vertex
+ * (under 3% fewer triangles at a 1-unit error), so the levels cut per-frame
+ * work instead. Both levels let the weapon keep its light, local lights
+ * (muzzle flashes) and chrome coordinates between refreshes, and its GPU skin
+ * packets their colour and chrome words (pocket_studio_stream.inc); and the
+ * packets of bones that reach behind the eye, such as the forearms, are
+ * GPU-skinned when their own vertices lie in front of it (refine,
+ * pocket_studio_skin.inc), instead of being posed and clipped by the CPU.
+ * 1 refreshes the light every other frame, 2 every fourth. Here: the light
+ * refresh period of the model being drawn (0: every frame, not the weapon). */
+unsigned hlp_view_light_period;
 static hlp_studio_lod_data *HLP_StudioLODSelect(void)
 {
+    hlp_lod_level_now=0;
+    hlp_view_light_period=hlp_viewlod_cv&&hlp_viewlod_cv->value>=1.0f&&RI.currententity&&RI.currententity==tr.viewent?
+        (hlp_viewlod_cv->value>=2.0f?4u:2u):0u;
     if(!hlp_lod_cv||!hlp_lod_cv->value||!RI.currententity||!RI.currentmodel||
         r_shadows.value||RI.currententity->curstate.renderfx!=kRenderFxNone||
         g_nForceFaceFlags||RI.currententity->curstate.rendermode!=kRenderNormal||
@@ -124,8 +147,9 @@ static hlp_studio_lod_data *HLP_StudioLODSelect(void)
     if(hlp_lod_history[index].entity!=RI.currententity||hlp_lod_history[index].model!=m_pStudioHeader){
         hlp_lod_history[index].entity=RI.currententity;hlp_lod_history[index].model=m_pStudioHeader;hlp_lod_history[index].level=0;
     }
+    if(hlp_lodbias_cv&&hlp_lodbias_cv->value>1.0f)depth*=hlp_lodbias_cv->value;
     unsigned level=HLP_LODLevel(depth,span,focal,hlp_lod_history[index].level);
-    hlp_lod_history[index].level=level;
+    hlp_lod_history[index].level=level;hlp_lod_level_now=level;
     if(!level)return NULL;
     level--;
     for(unsigned i=0;i<hlp_lod_count;i++)if(hlp_studio_lods[i].header==m_pStudioHeader&&hlp_studio_lods[i].part==m_pSubModel){

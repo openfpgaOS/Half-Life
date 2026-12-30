@@ -134,7 +134,7 @@ FORBIDDEN = {"INCLUDE_PARAM_TRI", "INCLUDE_PARAM_TRI_RECS", "INCLUDE_COMBINE", "
 MAPPED = {"INCLUDE_HLP_FRAGMENT", "INCLUDE_HLP_ALPHA", "INCLUDE_HLP_WIDE", "INCLUDE_HLP_POLYGON_OFFSET",
           "INCLUDE_HLP_FETCH", "INCLUDE_TEX_MEM", "EXCLUDE_GPU_PARAM_SPAN_LIST", "INCLUDE_COMPACT_SPAN",
           "INCLUDE_COLUMN_LIST", "INCLUDE_PALETTE", "INCLUDE_TRANSLUC", "INCLUDE_PARAM_SPAN_Q29",
-          "INCLUDE_ANALOGIZER", "INCLUDE_LINK", "GC_NO_MIRROR", "GC_TRUECOLOR_ONLY", *GC_MODEL}
+          "INCLUDE_ANALOGIZER", "INCLUDE_LINK", "GC_NO_MIRROR", "GC_TRUECOLOR_ONLY", "OS30_SHADER", *GC_MODEL}
 # gpu_config_t switches for parameters a core leaves out (gpu_core.v drains
 # those commands as CMDCLS_NONE).
 ABSENT = {"INCLUDE_COMPACT_SPAN": "HLP_QSIM_CORE_NO_COMPACT_SPAN",
@@ -146,10 +146,14 @@ ABSENT = {"INCLUDE_COMPACT_SPAN": "HLP_QSIM_CORE_NO_COMPACT_SPAN",
 # space removed): common/os30/axi_periph_slave.v's HW_FEATURES_RESOLVED and
 # FEAT_LINK, and the periph parameters in targets/pocket/os30/core_top.v.
 # A changed rule stops the build until core_hw_features() is reviewed.
+# Each rule lists every reviewed form: the 1.0.0 release core, then the
+# OS30_SHADER core (INCLUDE_SHADER, HW_FEATURES bit 5).
 CAPS_RULES_SHA256 = {
-    "HW_FEATURES_RESOLVED": "219e548e8e9d3c51cd1088919a06101af33036a61a5e949661d6cf390acbb28d",
-    "FEAT_LINK": "302311926120a6d307b71d3dcd1cbdd770b533c8934d604eba8468e67a7ce397",
-    "periph_parameters": "86d275a598e1cb3022877876ddf0886bf79340190e7c1df8dcfddf15e20a0002",
+    "HW_FEATURES_RESOLVED": ("219e548e8e9d3c51cd1088919a06101af33036a61a5e949661d6cf390acbb28d",
+                             "3eb41ae4150411fb056707f379191af727eff380b27992a8984442a83597b461"),
+    "FEAT_LINK": ("302311926120a6d307b71d3dcd1cbdd770b533c8934d604eba8468e67a7ce397",),
+    "periph_parameters": ("86d275a598e1cb3022877876ddf0886bf79340190e7c1df8dcfddf15e20a0002",
+                          "55ec3fb3edb21f2e7468aa0eaa01452ff58e12c5dce00cbf661f619254b0746f"),
 }
 
 
@@ -202,6 +206,7 @@ def core_hw_features(macros):
         (xform, 0x2000_0000),                                  # bit 29 clip load
         (xform and "EXCLUDE_GPU_LIGHT" not in m, 0x4000_0000), # bit 30
         (True, 0x0100_0000),                                   # bit 24 SAVE_DT_WORD
+        ("OS30_SHADER" in m, 0x0000_0020),                     # bit 5 material shader
     ]
     return sum(v for on, v in bits if on)
 
@@ -222,6 +227,7 @@ def core_defines(macros):
     if "EXCLUDE_GPU_PARAM_SPAN_LIST" in m: defines.append("HLP_QSIM_CORE_NO_PARAM_SPAN_LIST")
     defines += [d for macro, d in ABSENT.items() if macro not in m]
     if "EXCLUDE_OS30_RAW_LOAD" in m: defines.append("HLP_QSIM_CORE_NO_RAW_LOAD")
+    if "OS30_SHADER" in m: defines.append("HLP_QSIM_OS30_SHADER")   # 0x69, GPU_STATUS bits 20-21
     return defines
 
 
@@ -237,7 +243,7 @@ def check_core(project, macros):
         problems.append("GC_TRUECOLOR_ONLY with span lists: the model's span lists write 8-bit pixels")
     if project is not None:
         for rule, digest in _rtl_rules(project).items():
-            if digest != CAPS_RULES_SHA256[rule]:
+            if digest not in CAPS_RULES_SHA256[rule]:
                 problems.append(f"capability rule {rule} changed in the core RTL; review core_hw_features()")
     if problems:
         raise SystemExit("tools/build_qsim.py --core: " + "; ".join(problems))

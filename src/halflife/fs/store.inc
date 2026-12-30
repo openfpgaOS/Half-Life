@@ -247,6 +247,8 @@ static int pack_node(node *n)
  * work only: the raw pages remain the authoritative copy until the end. */
 #define LATE_RAW_LIMIT (1536u * 1024)
 #define PACK_SLICE 4096u
+static unsigned pack_chunk = PACK_SLICE;
+void hlp_vfs_pack_chunk(unsigned bytes) { pack_chunk = bytes ? bytes : PACK_SLICE; }
 static struct { node *n; tdefl_compressor *c; ram_page *page; size_t left; unsigned within; blob_builder b; } packer;
 static void packer_stop(const node *n)
 {
@@ -279,7 +281,7 @@ int hlp_vfs_pack_tick(int (*expired)(void))
     do {
         if (!packer.n && !packer_start()) return 0;
         size_t amount = RAM_PAGE_BYTES - packer.within;
-        if (amount > PACK_SLICE) amount = PACK_SLICE;
+        if (amount > pack_chunk) amount = pack_chunk;
         if (amount > packer.left) amount = packer.left;
         ++store_busy;
         int ok = !amount || tdefl_compress_buffer(packer.c, packer.page->data + packer.within, amount, TDEFL_NO_FLUSH) == TDEFL_STATUS_OKAY;

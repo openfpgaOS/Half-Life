@@ -83,6 +83,8 @@ void hlp_vfs_discard_checkpoint_cache(void);
  * hlp_vfs_commit never depends on it: it packs what is still raw itself. */
 void hlp_vfs_pack_late(int on);
 int hlp_vfs_pack_tick(int (*expired)(void));
+/* Bytes compressed per step of hlp_vfs_pack_tick (default 4096). */
+void hlp_vfs_pack_chunk(unsigned bytes);
 void hlp_vfs_pack_finish(void);
 void hlp_vfs_checkpoint_counters(uint64_t *compressed,uint64_t *reused,size_t *retained);
 /* Last fatal error text in a reserved record at the end of the second bank.

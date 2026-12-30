@@ -70,7 +70,14 @@ static void hlp_os30_fragment(gpu_t *g,const span_ctx_t *c,const pix_state_t *ps
     sy=mirror_idx(sy,c->h_mask,c->h_oct,c->mirror_t);
     uint16_t tex=hlp_read16(g,c->tex_base+2*(sy*c->tex_width+sx),1);
     g->st.pixels++;g->st.texels_fetched++;
+#ifdef HLP_QSIM_OS30_SHADER
+    const uint32_t *sw=g->sh_words;
+    const unsigned sh_on=(sw[0]>>21)&1,sh_src=(sw[0]>>16)&3,sh_kill=sh_on&&(sw[0]>>20&1),sh_raw=sh_on&&(sw[0]>>19&1);
+    const unsigned sh_shift=(sw[0]>>22&1)?2:(sw[0]>>18&1);
+    if(((st[6]&4)||sh_kill)&&!tex) {g->st.skip_zero_discards++;return;}
+#else
     if((st[6]&4)&&!tex) {g->st.skip_zero_discards++;return;}
+#endif
     uint32_t depth=(uint32_t)hlp_eval(g->hlp_plane[3],x,y);
     if((int32_t)depth<0)depth=0;
     uint16_t fog_z=hlp_zpack(depth);
@@ -117,8 +124,43 @@ static void hlp_os30_fragment(gpu_t *g,const span_ctx_t *c,const pix_state_t *ps
         sh[k]=sext24(hlp_eval(g->hlp_plane[k],x,y))>>16;
         if(sh[k]<0)sh[k]=0;if(sh[k]>max[k])sh[k]=max[k];
         rgb[k]=(tc[k]*(sh[k]+1))>>bits[k];
+#ifdef HLP_QSIM_OS30_SHADER
+        if(sh_raw)rgb[k]=tc[k];
+#endif
     }
-#ifdef HLP_QSIM_GC_LIGHTMAP_UNIT
+#ifdef HLP_QSIM_OS30_SHADER
+    /* OS30_SHADER (pocket_shader.vh): one multiplier source, x1/x2/x4, add,
+     * then a LERP toward the target by a constant weight or the fog curve,
+     * with an optional post-fog tint folded in as a visibility scale and a
+     * signed bias. The lightmap needs flag bit 0 on this core. */
+    {
+        int use_lm=extended&&(g->gc_lm[2]&0x80)&&!(g->hlp_alpha[1]&(1u<<20))&&(st[6]&1)&&(!sh_on||sh_src==2);
+        unsigned factor=0xffff,scale=sh_on?sh_shift:(unsigned)use_lm;
+        if(use_lm){
+            unsigned shift=(g->gc_lm[2]>>4)&7,pitch=g->gc_lm[2]&15;
+            int ls=(int16_t)(usx+(int16_t)g->gc_lm[1])>>shift;
+            int lt=(int16_t)(usy+(int16_t)(g->gc_lm[1]>>16))>>shift;
+            uint32_t index=((((uint32_t)lt&0xfffu)<<pitch)|((uint32_t)ls&0xfffu))&0x1ffffffu;
+            factor=hlp_read16(g,((g->gc_lm[0]&0x3fffffeu)+2*index)&0x3ffffffu,1);
+        } else if(sh_on&&sh_src==1) factor=sw[0]&0xffff;
+        unsigned vis=256;
+        if(sh_on&&(sw[2]>>9&1)){
+            if(g->hlp_fog_loaded==65535){vis=hlp_fragment_fog_factor(g->hlp_fog_lut,z);if(vis>256)vis=256;} /* the Z-test depth */
+        } else if(sh_on) vis=256-((sw[2]>>8&1)?256:(sw[2]&255));
+        unsigned post=!sh_on||(sw[3]>>24&1)?256:((sw[3]>>16)&511); /* reset and disabled: 256 */
+        vis=(vis*post+128)>>8;
+        const int fs[3]={11,5,0};
+        const int bias[3]={(int16_t)sw[3],(int16_t)sw[4],(int16_t)(sw[4]>>16)};
+        for(int k=0;k<3;k++){
+            unsigned f=(factor>>fs[k])&max[k],a=sh_on?((sw[1]>>fs[k])&max[k]):0;
+            unsigned v=(unsigned)rgb[k]*f<<scale;
+            v=(v+max[k]/2)/max[k]+a;if(v>(unsigned)max[k])v=max[k];
+            int t=(int)((sw[1]>>(16+fs[k]))&max[k]);
+            int mix=((int)v-t)*(int)vis+t*256+128+(sh_on?bias[k]:0);
+            mix>>=8;rgb[k]=mix<0?0:mix>max[k]?max[k]:mix;
+        }
+    }
+#elif defined(HLP_QSIM_GC_LIGHTMAP_UNIT)
     /* 0x66 lightmap unit: the luxel address follows from the unwrapped texel
      * coordinate; the textured colour is multiplied with blend 4's arithmetic
      * before depth-independent blending. Not combined with an alpha plane. */
@@ -132,8 +174,8 @@ static void hlp_os30_fragment(gpu_t *g,const span_ctx_t *c,const pix_state_t *ps
         for(int k=0;k<3;k++)rgb[k]=hlp_fragment_blend(lc[k],rgb[k],max[k],4,255);
     }
 #endif
-#ifdef HLP_QSIM_GC_NO_FOG
-    if(0){ /* GC_NO_FOG: the fog bit is ignored, 0x61 drains */
+#if defined(HLP_QSIM_GC_NO_FOG)||defined(HLP_QSIM_OS30_SHADER)
+    if(0){ /* GC_NO_FOG: the fog bit is ignored; OS30_SHADER fogs above */
 #else
     if(extended&&(control&HLP_FRAGMENT_FOG)&&g->hlp_fog_loaded==65535){
 #endif
@@ -300,6 +342,14 @@ static int hlp_os30_command(gpu_t *g,unsigned op,const uint32_t *p,unsigned n)
 #ifdef HLP_QSIM_GC_LIGHTMAP_UNIT
     if(op==0x66&&n==3){g->gc_lm[0]=p[0];g->gc_lm[1]=p[1];g->gc_lm[2]=p[2]&255;return 1;}
     if(op==0x66&&n==1){g->gc_lm[1]=p[0];return 1;}
+#endif
+#ifdef HLP_QSIM_OS30_SHADER
+    if(op==0x69&&(n==3||n==5)){
+        g->sh_words[0]=p[0];g->sh_words[1]=p[1];g->sh_words[2]=p[2];
+        g->sh_words[3]=n==5?p[3]:1u<<24;g->sh_words[4]=n==5?p[4]:0;
+        if(!(p[0]>>21&1))memset(g->sh_words,0,sizeof g->sh_words),g->sh_words[3]=1u<<24;
+        return 1;
+    }
 #endif
 #ifdef HLP_QSIM_GC_TEX_UPLOAD_CMD
     /* 0x67 (gc co-design): texture upload in the stream. Word 0 = flush[31] |

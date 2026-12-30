@@ -536,6 +536,28 @@ static int hlp_studio_chrome_packet(const hlp_array_packet *p,const float *light
     hlp_raw_batches++;hlp_raw_vertices+=count;hlp_geometry_triangles+=p->triangles;
     return 1;
 }
+/* Studio kRenderTransAdd (GL_ONE, GL_ONE with every light value tr.blend):
+ * with the material shader the batch is TINT | RAW, the constant colour with
+ * the vertex colours ignored. Alpha means nothing to that blend, so the batch
+ * takes the opaque-vertex paths (GPU skinning, wide packets) as kRenderNormal
+ * models do. 0: not such a batch. */
+static __attribute__((noinline)) int hlp_studio_shader_add(const float *lighting,unsigned normals,int replace)
+{
+    if(replace||!ofgl_blend_on||hlp_alpha_test||hlp_blend_src!=GL_ONE||hlp_blend_dst!=GL_ONE||
+       hlp_batch_cpu_reason||hlp_light_active||!lighting||!normals||!hlp_fragment_enabled()||!hlp_shader_on())return 0;
+    for(unsigned i=1;i<normals;i++)
+        if(lighting[3*i]!=lighting[0]||lighting[3*i+1]!=lighting[1]||lighting[3*i+2]!=lighting[2])return 0;
+    hlp_mat_flags=HLP_SHADER_TINT|HLP_SHADER_RAW;hlp_mat_tint=HLP_StudioPackRGB(lighting);
+    ofgl_batch_alpha=-1; /* the next surface state carries the program */
+    return 1;
+}
+/* Engine side (gl_studio.c): may a kRenderTransAdd model be skinned by the
+ * GPU? Only where the shader drops the vertex colours it would light. */
+int HLP_GL_StudioShaderAdd(int rendermode)
+{
+    return rendermode==5/*kRenderTransAdd*/&&hlp_fragment_enabled()&&hlp_shader_on();
+}
+/* The batch's material ends with it (ofgl_end3d clears hlp_mat_flags). */
 int HLP_GL_DrawStudio(const short *commands,unsigned vertices,unsigned elements,
     GLushort *scratch,const float *positions,unsigned source_vertices,
     const float *lighting,unsigned normals,float s,float t,float blend)
@@ -558,6 +580,7 @@ int HLP_GL_DrawStudio(const short *commands,unsigned vertices,unsigned elements,
     /* The view model comes with renderamt 0: without blending or alpha test
      * the value means nothing, and the fast paths take opaque vertices. */
     uint8_t alpha=ofgl_blend_on||hlp_alpha_test?(uint8_t)(blend*255):255;
+    if(alpha!=255&&hlp_shader_ready&&hlp_studio_shader_add(lighting,normals,replace))alpha=255;
     HLP_StudioColorsBegin(&hlp_studio_colors);
     /* Avoid rescanning animated bounds and rebuilding the shared world matrix
      * for every 32-slot packet. Small/near meshes retain packet checks; a

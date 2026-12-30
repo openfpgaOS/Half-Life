@@ -25,6 +25,30 @@ SIZE_FLAGS = ["-Os", "-falign-functions=2", "-falign-loops=1", "-falign-jumps=1"
 _cold = None
 
 
+def pgo_arguments(parser):
+    """Options of a profile-guided build (src/halflife/port.mk PGO=generate|use)."""
+    parser.add_argument("--pgo-flags", default="", help="compiler flags of the PGO mode")
+    parser.add_argument("--pgo-modules", default="", help="modules that get --pgo-flags")
+    parser.add_argument("--pgo-renderer-flags", default="", help="further flags for the renderer module")
+    parser.add_argument("--file-prefix-as", help="record __FILE__ under the output as this directory")
+
+
+def pgo_options(args):
+    return {"flags": shlex.split(args.pgo_flags), "modules": set(args.pgo_modules.split()),
+            "extra": {"renderer": shlex.split(args.pgo_renderer_flags)}, "prefix_as": args.file_prefix_as}
+
+
+def prefix_flags(output, pgo):
+    """Keep __FILE__ strings of overlay sources independent of the output directory."""
+    return [f"-ffile-prefix-map={output}/={pgo['prefix_as']}/"] if pgo and pgo.get("prefix_as") else []
+
+
+def module_pgo_flags(pgo, module):
+    if not pgo or module not in pgo["modules"]:
+        return []
+    return list(pgo["flags"]) + pgo["extra"].get(module, [])
+
+
 def size_flags(unit):
     """Flags that compile a cold source file (src/halflife/cold_units.txt) for size."""
     global _cold
@@ -226,10 +250,16 @@ void AngleQuaternion( float *angles, vec4_t quaternion )
 \tfloat *cached = HLP_RenderQuatSlot( angles, &hit );
 \tif( !cached ) { HLP_AngleQuaternion( angles, quaternion ); return; }
 \tif( !hit ) HLP_AngleQuaternion( angles, cached );
-\tmemcpy( __builtin_assume_aligned( quaternion, 4 ), cached, 4 * sizeof( float ));
+\t/* word copies: a memcpy of unknown alignment is a library call on RV32 */
+\tfor( int k = 0; k < 4; k++ ) ((uint32_t *)quaternion)[k] = ((const uint32_t *)cached)[k];
 }
 static void HLP_AngleQuaternion( float *angles, vec4_t quaternion )
 {''')
+    # The same 48 bytes without a library call (an unknown-alignment memcpy is
+    # one on RV32): about 650 a frame with soldiers in view.
+    before="void MatrixCopy( float in[3][4], float out[3][4] )\n{\n\tmemcpy( out, in, sizeof( float ) * 3 * 4 );\n}"
+    if changed.count(before)!=1:raise ValueError("Review MatrixCopy")
+    changed = changed.replace(before, "void MatrixCopy( float in[3][4], float out[3][4] )\n{\n\tfor( int k = 0; k < 12; k++ ) ((uint32_t *)out)[k] = ((const uint32_t *)in)[k];\n}")
     path = output / "overlay" / name
     write_changed(path, changed)
     overlays[source / name] = path
@@ -533,12 +563,20 @@ def namespace_module(cross, output, module, prefix=None):
     prefix = prefix or ("hlp_sv_" if module == "server" else "hlp_cl_")
     mapping = output / f"{module}.symbols"
     renames = "".join(f"{name} {prefix}{name}\n" for name, _ in sorted(symbols))
+    # A COMDAT group is named by its signature symbol, which for C++ ctor and
+    # dtor groups (C5/D5) is local and so missed above. Left alone, the final
+    # link keeps one module's group and drops the other's, along with the
+    # prefixed symbols the dropped one defined (seen once profiling
+    # instrumentation stopped those constructors from being inlined).
+    defined = {name for name, _ in symbols}
+    signatures = set(re.findall(r"^COMDAT group section \[\s*\d+\] `\.group' \[(.+)\] contains",
+                                run([cross + "readelf", "-g", "-W", raw]), re.M))
+    renames += "".join(f"{name} {prefix}{name}\n" for name in sorted(signatures - defined))
     if module in GAME_MODULES:
         # Game and menu memory (navigation graphs, HUD lists, menu pages)
         # comes from the engine's page pool. Left to libc it competes with the pool for the last OS
         # pages, and the game writes through some failed allocations.
         # The client module defines its own new/delete on top of malloc.
-        defined = {name for name, _ in symbols}
         renames += "".join(f"{name} {target}\n" for name, target in GAME_ALLOCATOR.items() if name not in defined)
     write_changed(mapping, renames)
     target = output / f"{module}.o"
@@ -556,7 +594,7 @@ def namespace_module(cross, output, module, prefix=None):
     return {"defined_globals": len(symbols), "function_exports": len(exports), "prefix": prefix}
 
 
-def build(source, output, cross, jobs):
+def build(source, output, cross, jobs, pgo=None):
     source, output = source.resolve(), output.resolve()
     output.mkdir(parents=True, exist_ok=True)
     provenance = repository_info(source)
@@ -573,7 +611,7 @@ def build(source, output, cross, jobs):
              "-D__OPENFPGAOS__=1", "-DHAVE_STRLCPY=1", "-DHAVE_STRLCAT=1",
              "-D_LINUX=1", "-DLINUX=1", "-Dstricmp=strcasecmp", "-Dstrnicmp=strncasecmp",
              "-D_snprintf=snprintf", "-D_vsnprintf=vsnprintf", "-include", str(output / "include/build.h"),
-             f'-DXASH_BUILD_COMMIT="{commit}"', '-DXASH_BUILD_BRANCH="pocket"']
+             f'-DXASH_BUILD_COMMIT="{commit}"', '-DXASH_BUILD_BRANCH="pocket"'] + prefix_flags(output, pgo)
     for line in (source / "mod_options.txt").read_text().splitlines():
         match = re.match(r"([A-Z_0-9]+)=ON\b", line)
         if match:
@@ -595,7 +633,7 @@ def build(source, output, cross, jobs):
             unit = overlays.get(unit, unit)
             obj = sdk_modules.object_path(output, module, unit)
             objects[module].append(obj)
-            unit_flags = list(flags) + size_flags(unit)
+            unit_flags = list(flags) + size_flags(unit) + module_pgo_flags(pgo, module)
             if module == "client":
                 unit_flags += ["-DCLIENT_DLL=1", "-DINTERNAL_VGUI_SUPPORT=1", "-I" + str(ROOT / "src/halflife/platform")]
             if source / "freevgui" in unit.parents:
@@ -650,9 +688,10 @@ def main():
     parser.add_argument("--output", type=Path, default=ROOT / "build/hlsdk")
     parser.add_argument("--cross", default="riscv64-elf-")
     parser.add_argument("--jobs", type=int, default=4)
+    pgo_arguments(parser)
     args = parser.parse_args()
     try:
-        build(args.source, args.output, args.cross, args.jobs)
+        build(args.source, args.output, args.cross, args.jobs, pgo_options(args))
     except (OSError, ValueError, RuntimeError) as error:
         raise SystemExit(str(error))
 

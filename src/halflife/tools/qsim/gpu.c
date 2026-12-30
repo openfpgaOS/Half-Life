@@ -84,6 +84,7 @@ struct gpu {
     int hlp_offset_enabled;
     uint32_t hlp_alpha[2];
     uint32_t gc_lm[3];   /* 0x66 lightmap unit: base, {t_add,s_add}, control */
+    uint32_t sh_words[5]; /* 0x69 material shader (OS30_SHADER): words 0-2 and the post-fog tint */
     /* m23 instrumentation: texture-cache byte addresses read by the current fragment */
     uint32_t gc_rd_addr[8]; unsigned gc_rd_n;
     struct gc_pixdump *gc_pd;
@@ -1598,7 +1599,7 @@ void gpu_mmio_write(gpu_t *g, uint32_t offset, uint32_t value)
     switch (offset & 0x3C) {
     case 0x00: {                                          /* GPU_CTRL */
         uint8_t mode = g->cpu_ring_mode;
-        if(value&6){g->hlp_offset_enabled=0;g->hlp_offset_factor=0;g->hlp_offset_units=0;g->hlp_offset_result=0;memset(g->hlp_alpha,0,sizeof g->hlp_alpha);memset(g->gc_lm,0,sizeof g->gc_lm);memset(g->hlp_pixel,0,sizeof g->hlp_pixel);g->hlp_depth_bias=0;g->hlp_fog_loaded=0;}
+        if(value&6){g->hlp_offset_enabled=0;g->hlp_offset_factor=0;g->hlp_offset_units=0;g->hlp_offset_result=0;memset(g->hlp_alpha,0,sizeof g->hlp_alpha);memset(g->gc_lm,0,sizeof g->gc_lm);memset(g->sh_words,0,sizeof g->sh_words);g->sh_words[3]=1u<<24;memset(g->hlp_pixel,0,sizeof g->hlp_pixel);g->hlp_depth_bias=0;g->hlp_fog_loaded=0;}
         if (value & 2) {                                  /* soft reset drops a partial command */
             g->pend_n = 0;
             g->sp_q29_shift = 0;
@@ -1716,7 +1717,11 @@ uint32_t gpu_mmio_read(gpu_t *g, uint32_t offset)
     }
     case 0x14: {
         int empty = g->q_head == g->q_tail;                /* no side effects: not a drain point */
-        return (g->cfg.gc_tex_upload ? 1u<<18 : 0) | (g->cfg.gc_lightmap ? 1u<<19 : 0) | (1u<<17) | (1u<<16) | (1u<<15) | (1u<<14) | (1u<<13) | (1u<<12) | (1u<<10) | (1u<<11) | (empty ? 0x2u : 0x1u)                       /* ring_empty / busy */
+        return
+#ifdef HLP_QSIM_OS30_SHADER
+            (3u<<20) |                             /* 0x69 program, 0x68 combiner */
+#endif
+            (g->cfg.gc_tex_upload ? 1u<<18 : 0) | (g->cfg.gc_lightmap ? 1u<<19 : 0) | (1u<<17) | (1u<<16) | (1u<<15) | (1u<<14) | (1u<<13) | (1u<<12) | (1u<<10) | (1u<<11) | (empty ? 0x2u : 0x1u)                       /* ring_empty / busy */
              | (g->cfg.cpu_ring ? 0x80u : 0)
              | ((g->cfg.cpu_ring && g->cpu_ring_mode) ? 0x100u : 0)
              | ((g->cfg.cpu_ring && g->cpu_ring_overflow) ? 0x200u : 0);

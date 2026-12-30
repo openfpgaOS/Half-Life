@@ -50,8 +50,20 @@
 #ifndef OF_GPU_QUEUE_WORDS
 #define OF_GPU_QUEUE_WORDS 16384u
 #endif
+/* AUTO (SDK cff494f): the queue costs CPU time on every emit and pays only
+ * while the ring fills. of_gpu.h turns it on while ring waits exceed about
+ * 0.5 ms a frame and off once the ring stops filling, switching only at the
+ * frame boundary (OFQ2_QueueFrame). gl_pocket_queue 0/1 forces it off/on. */
+#ifndef OF_GPU_QUEUE_MODE
+#define OF_GPU_QUEUE_MODE OF_GPU_QUEUE_AUTO
+#endif
 #define OF_GPU_PALOOKUP_SLOTS 1 /* RGB565 output: no colour tables */
 #include "of_gpu.h"
+/* Material shader (0x69) and its fog curve (0x61) of the OS30_SHADER core.
+ * Only of_gpu_set_shader() and of_gpu_shader_fog_table() are used: this file
+ * keeps its own 0x60/0x66 emitters and shadows (HLP_GPU_SetFragmentState,
+ * HLP_GPU_LightmapUnit), so the header's 0x60/0x66 setters stay unused. */
+#include "of_gpu_shader.h"
 #include "of_timer.h"
 #include "of_texture.h"
 #include "of_video.h"
@@ -505,6 +517,12 @@ OFQ2_Init(int fb_stride)
 	if ((ofq2_caps & HLP_GPU_CAP_UPLOAD_CMD) && (ofq2_caps & HLP_GPU_CAP_FRAGMENT) &&
 		(geometry_status & (1u << 19)))
 		ofq2_caps |= HLP_GPU_CAP_LIGHTMAP;
+	/* OS30_SHADER (GPU_STATUS bit 21): 0x69 material program, 0x61 fog curve
+	 * indexed by the Z-test depth. of_gpu_init() above cleared the SDK's
+	 * shader/fog shadows (_gpu_state_valid), as the soft reset did the GPU's. */
+	if ((ofq2_caps & HLP_GPU_CAP_FRAGMENT) && of_gpu_shader_available())
+		ofq2_caps |= HLP_GPU_CAP_SHADER;
+	hlp_shader_ready = (ofq2_caps & HLP_GPU_CAP_SHADER) != 0;
 
 	ofq2_ready = true;
 	hlp_clear_generation = 0;
@@ -704,6 +722,7 @@ OFQ2_Shutdown(void)
 
 	ofq2_ready = false;
 	ofq2_caps = 0;
+	hlp_shader_ready = 0;
 	ofq2_bound_fb = NULL;
 	ofq2_bound_stride = 0;
 	ofq2_pending = false;
@@ -843,6 +862,35 @@ OFQ2_QueueDrain(void)
 	{
 		of_gpu_queue_drain();
 	}
+}
+
+/* Frame boundary, before of_video_acquire_next(): drains the queue (as
+ * OFQ2_QueueDrain) and lets AUTO switch it on or off for the next frame.
+ * mode: OF_GPU_QUEUE_OFF, _ON or _AUTO (gl_pocket_queue). */
+static uint32_t ofq2_queue_frames_on, ofq2_queue_switches;
+void
+OFQ2_QueueFrame(int mode)
+{
+	if (!ofq2_ready)
+		return;
+	if (mode != of_gpu_queue_mode())
+		of_gpu_queue_set_mode(mode);
+	int was = of_gpu_queue_active();
+	int on = of_gpu_queue_frame();
+	if (on != was) ofq2_queue_switches++;
+	if (on)
+	{
+		ofq2_queue_frames_on++;
+		ofq2_queue_timer_start();
+	}
+	else
+		ofq2_queue_timer_stop();
+}
+void
+OFQ2_QueueCounters(uint32_t out[2])
+{
+	out[0] = ofq2_queue_frames_on;
+	out[1] = ofq2_queue_switches;
 }
 
 void
@@ -1455,7 +1503,7 @@ OFQ2_DrawGeometryFan(const uint32_t *vertices, unsigned count, unsigned cull)
 	return HLP_GPU_DrawGeometryBatch(vertices,count,triangles,count-2);
 }
 
-void HLP_GPU_DisableCapabilities(uint32_t mask) { ofq2_caps &= ~mask; }
+void HLP_GPU_DisableCapabilities(uint32_t mask) { ofq2_caps &= ~mask; hlp_shader_ready = (ofq2_caps & HLP_GPU_CAP_SHADER) != 0; }
 
 OF_FASTTEXT void HLP_GPU_SetFragmentStateEmit(uint32_t control,uint32_t fog_rg,uint32_t fog_b)
 {
@@ -1472,6 +1520,11 @@ OF_FASTTEXT void HLP_GPU_SetFragmentStateEmit(uint32_t control,uint32_t fog_rg,u
 void HLP_GPU_LoadFogTable(const uint32_t table[512])
 {
     if(!OFQ2_Supports(HLP_GPU_CAP_FRAGMENT))return;
+    /* Same 16 commands; the SDK then knows the curve is loaded (a GPU reset
+     * clears it: HLP_GPU_ShaderFogLoaded). */
+    if(OFQ2_Supports(HLP_GPU_CAP_SHADER)&&of_gpu_shader_fog_table(table)){
+        ofq2_pending=true;hlp_fragment_fog_serial++;return;
+    }
     for(unsigned i=0;i<512;i+=32){
         _gpu_stream_reserve_words(34u);
         uint32_t *w=_gpu_ring_claim();w[0]=0x61000021u;w[1]=i;
@@ -1481,6 +1534,34 @@ void HLP_GPU_LoadFogTable(const uint32_t table[512])
     ofq2_pending=true;hlp_fragment_fog_serial++;
 }
 unsigned HLP_GPU_FogSerial(void){return hlp_fragment_fog_serial;}
+_Static_assert(HLP_SHADER_TINT==OF_GPU_SHADER_TINT&&HLP_SHADER_LIGHTMAP==OF_GPU_SHADER_LIGHTMAP&&
+    HLP_SHADER_DOUBLE==OF_GPU_SHADER_DOUBLE&&HLP_SHADER_RAW==OF_GPU_SHADER_RAW&&
+    HLP_SHADER_DISCARD_ZERO==OF_GPU_SHADER_DISCARD_ZERO&&HLP_SHADER_QUAD==OF_GPU_SHADER_QUAD&&
+    HLP_SHADER_FOG==OF_GPU_SHADER_FOG,"of_gpu_shader.h flags");
+int hlp_shader_ready;
+static uint16_t hlp_post_target,hlp_post_weight;
+void HLP_GPU_SetPostTint(uint16_t target,uint16_t weight)
+{
+    hlp_post_target=target;hlp_post_weight=weight;
+}
+int HLP_GPU_SetShaderEmit(const hlp_shader_t *s)
+{
+    if(!OFQ2_Supports(HLP_GPU_CAP_SHADER))return 0;
+    of_gpu_shader_t program,*p=NULL;
+    hlp_shader_t post;
+    if(!s&&hlp_post_weight){
+        /* legacy shading under the frame's screen tint */
+        post=(hlp_shader_t){0};post.post_target=hlp_post_target;post.post_weight=hlp_post_weight;s=&post;
+    }
+    if(s){
+        program=(of_gpu_shader_t){s->flags,s->tint,s->add,s->target,s->weight,s->post_target,s->post_weight};
+        p=&program;
+    }
+    if(!of_gpu_set_shader(p))return 0;
+    ofq2_pending=true;
+    return 1;
+}
+int HLP_GPU_ShaderFogLoaded(void){return OFQ2_Supports(HLP_GPU_CAP_SHADER)&&of_gpu_shader_fog_loaded();}
 void HLP_GPU_SetAlphaStateEmit(uint32_t address,uint32_t control)
 {
     if(!OFQ2_Supports(HLP_GPU_CAP_ALPHA_PLANE))return;
@@ -1512,6 +1593,8 @@ int HLP_GPU_Clear565(uint8_t *dst,int stride,int width,int height,uint16_t color
 {
     if(!OFQ2_Supports(OFQ2_CAP_VERT_TRI_RGB))return 0;
     HLP_GPU_SetFragmentState(0,0,0);
+    /* The shader runs for every fragment, fragment state or not. */
+    HLP_GPU_SetShader(NULL);
     static const uint16_t white[32] __attribute__((aligned(64)))={65535};
     OFQ2_CacheCleanOnce(white,sizeof(white));
     if(hlp_clear_generation!=ofq2_tex_generation){

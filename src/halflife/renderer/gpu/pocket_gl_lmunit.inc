@@ -170,6 +170,7 @@ static struct {
     uint16_t shelf_y,shelf_h,shelf_x;  /* block allocator: shelves of rows */
     uint8_t flush;                     /* blocks were sent since the last cache flush */
     uint8_t want_reset;                /* the block rows ran out: start them again at the next batch boundary */
+    uint8_t x1,rescale;                /* luxels premultiplied for gl_overbright 0; that changed: resend all at the next batch boundary */
     uint16_t warm;                     /* atlas rows initialised so far (HLP_LM_ROWS: the atlas may be used) */
     uint32_t warm_frame;
     uint32_t serial;                   /* names this reservation and block generation (per-face caches) */
@@ -178,6 +179,9 @@ static struct {
     unsigned blocks;
 } hlp_lm;
 static hlp_lm_block hlp_lm_block_table[HLP_LM_BLOCKS];
+/* Picture-changing experiments (default off): atlas warm-up rows per frame,
+ * the edge-on rule (gl_pocket_lmedge 0 drops it). */
+static cvar_t *hlp_lmwarm_cv,*hlp_lmedge_cv;
 /* A face seen (nearly) edge-on covers a sliver of pixels whose interpolated
  * texture coordinates run far outside the face: hundreds of texels. The
  * lightmap pass tolerates that (its own coordinate wraps inside the page); the
@@ -206,6 +210,9 @@ static int hlp_lm_usable(void)
  * turns glColor into a vertex colour (ofgl_world_material_state). */
 static inline uint16_t hlp_lm_pass_colour(void)
 {
+    /* gl_overbright 0 (material shader, LIGHTMAP x1): R_BlendLightmaps sets
+     * no colour, the luxels multiply as they are. */
+    if(hlp_lm_x1)return 0xffffu;
     uint32_t c=(uint32_t)((128.0f/192.0f)*255.0f)&255u;
     return ofgl_rgba_to_565(c|(c<<8)|(c<<16));
 }
@@ -263,7 +270,7 @@ static __attribute__((noinline)) int hlp_lm_reserve_slow(unsigned pages)
         hlp_lm.base=base;hlp_lm.pages=(uint16_t)(page_rows/HLP_LM_PAGE*4u);
         hlp_lm.page_rows=(uint16_t)page_rows;hlp_lm.arena_rows=(uint16_t)arena;
         hlp_lm.serial=++hlp_lm_serial_next;hlp_lm.reset_frame=hlp_texture_frame;
-        hlp_lm.warm_frame=hlp_texture_frame-1u;
+        hlp_lm.warm_frame=hlp_texture_frame-1u;hlp_lm.x1=(uint8_t)hlp_lm_x1;
         /* No console line here: it would show as notify text over the first frames
          * of the level. The frame model reads the layout from hlp_gc_info. */
         hlp_gc_info[0]=base;hlp_gc_info[1]=page_rows;hlp_gc_info[2]=HLP_LM_ROWS-page_rows;hlp_gc_info[3]=pages;hlp_gc_info[4]=0;
@@ -280,7 +287,9 @@ static __attribute__((noinline)) int hlp_lm_reserve_slow(unsigned pages)
         if(!hlp_lm_neutral[0])for(unsigned i=0;i<254u;i++)hlp_lm_neutral[i]=HLP_LM_NEUTRAL*0x10001u;
         uint32_t off=hlp_lm.base+(uint32_t)hlp_lm.warm*HLP_LM_PITCH*2u;
         unsigned rows=HLP_LM_ROWS-hlp_lm.warm;
-        if(rows>HLP_LM_WARM_ROWS)rows=HLP_LM_WARM_ROWS;
+        /* gl_pocket_lmwarm (experiment): rows a frame instead of HLP_LM_WARM_ROWS */
+        const unsigned warm_rows=hlp_lmwarm_cv&&hlp_lmwarm_cv->value>0?(unsigned)hlp_lmwarm_cv->value:HLP_LM_WARM_ROWS;
+        if(rows>warm_rows)rows=warm_rows;
         const int last=hlp_lm.warm+rows==HLP_LM_ROWS;
         for(uint32_t left=rows*HLP_LM_PITCH*2u;left;){
             uint32_t n=left>sizeof hlp_lm_neutral?(uint32_t)sizeof hlp_lm_neutral:left;
@@ -311,6 +320,31 @@ static __attribute__((noinline)) void hlp_lm_reset_blocks(void)
     hlp_lm.shelf_x=hlp_lm.shelf_y=hlp_lm.shelf_h=0;hlp_lm.blocks=0;
     hlp_lm.serial=++hlp_lm_serial_next;hlp_lm.reset_frame=hlp_texture_frame;
     hlp_gc_info[4]=0;hlp_gc_info[7]++;
+}
+/* gl_overbright changed the premultiplication (hlp_lm_pass_colour): every
+ * homed page is sent again and every block rebuilt. Only between batches, as
+ * hlp_lm_reset_blocks; single pass waits for it (HLP_GL_WorldLit). */
+static __attribute__((noinline)) void hlp_lm_rescale(void)
+{
+    hlp_lm.rescale=0;hlp_lm.x1=(uint8_t)hlp_lm_x1;
+    for(unsigned page=0;page<hlp_lm.pages;page++)
+        if(hlp_lm.tex[page])hlp_lm_touch(&ofgl_tex[hlp_lm.tex[page]],0,0,HLP_LM_PAGE,HLP_LM_PAGE);
+    memset(hlp_lm_block_table,0,sizeof hlp_lm_block_table);
+    hlp_lm.shelf_x=hlp_lm.shelf_y=hlp_lm.shelf_h=0;hlp_lm.blocks=0;hlp_lm.want_reset=0;
+    hlp_lm.serial=++hlp_lm_serial_next;hlp_lm.reset_frame=hlp_texture_frame;
+    hlp_gc_info[4]=0;hlp_gc_info[7]++;
+}
+/* Engine side, per entity and frame (pocket_world_chain.inc): can lit faces
+ * of this gl_overbright setting be drawn in one pass? Overbright doubles the
+ * luxel (the unit's legacy product); without it the material shader's
+ * LIGHTMAP x1 is needed. */
+int HLP_GL_LightmapScale(int overbright,const float *fog)
+{
+    hlp_fog_single=fog;
+    int x1=!overbright;
+    if(x1&&!(hlp_fragment_enabled()&&hlp_shader_on()))return 0;
+    if(x1!=hlp_lm_x1){hlp_lm_x1=x1;if(hlp_lm.pages)hlp_lm.rescale=1;}
+    return 1;
 }
 /* Send the changed rectangles of every dirty page, premultiplied, in stream
  * order; flush the texture cache with the last command (or alone, after new

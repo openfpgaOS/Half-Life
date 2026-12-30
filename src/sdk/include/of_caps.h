@@ -68,7 +68,11 @@ extern "C" {
 #define OF_HW_NET           (1 << 2)    /* Networking (link cable / serial / wifi) */
 #define OF_HW_ANALOGIZER    (1 << 3)    /* Analog video output */
 #define OF_HW_GPU_SPAN      (1 << 4)    /* GPU span renderer (always set) */
-/* bit 5 reserved (free) */
+#define OF_HW_GPU_SHADER    (1 << 5)    /* GPU material shader (0x69): per-draw
+                                         * lightmap/tint multiply, x2/x4 scale,
+                                         * add, fog and target LERP, black-texel
+                                         * discard. See of_gpu_shader.h. Pocket
+                                         * os30 built with OS30_SHADER only. */
 #define OF_HW_MIDI          (1 << 6)    /* MIDI playback (sample-based synth) */
 #define OF_HW_WIFI          (1 << 7)    /* Wireless networking */
 #define OF_HW_FPU           (1 << 8)    /* Hardware FPU (RISC-V F extension) */

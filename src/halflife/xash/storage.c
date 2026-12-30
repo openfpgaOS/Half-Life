@@ -75,10 +75,31 @@ void HLP_SaveSettle(void)
 }
 static int late_failed; /* only possible at once */
 /* 1: the frame's share is done. 0: nothing is left to do late. */
+/* Autosave packing compresses sv_pocket_savechunk bytes a call (default 1024;
+ * 0: 4096 as before): the same deflate stream and bytes, a quarter of the work
+ * per frame (each frame packs at least one chunk), over four times as many
+ * frames. Registered with the engine's cvars (HLP_StorageRegisterCvars). */
+typedef struct convar_s hlp_convar;
+extern hlp_convar *Cvar_Get(const char *name, const char *value, unsigned flags, const char *description);
+extern float Cvar_VariableValue(const char *name);
+void HLP_StorageRegisterCvars(void); /* engine cvar init (voice.c), before the command line */
+static void pack_chunk_register(void)
+{
+    static int done;
+    if (!done) { done = 1; (void)Cvar_Get("sv_pocket_savechunk", "1024", 0, "autosave bytes compressed a step (0: 4096)"); }
+}
+void HLP_StorageRegisterCvars(void) { pack_chunk_register(); }
+static void pack_chunk_update(void)
+{
+    float v = Cvar_VariableValue("sv_pocket_savechunk");
+    hlp_vfs_pack_chunk(v >= 256.0f && v <= 4096.0f ? (unsigned)v : 4096u);
+}
 static int late_poll(void)
 {
     slice_end = hlp_time_us() + SLICE_US;
     if (late == PACKING) {
+        pack_chunk_register();
+        pack_chunk_update();
         if (hlp_vfs_pack_tick(slice_expired)) return 1;
         late = NOT_LATE;
         if (!hlp_vfs_checkpoint_pending()) return 1;

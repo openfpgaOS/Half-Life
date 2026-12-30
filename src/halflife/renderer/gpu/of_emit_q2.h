@@ -162,6 +162,42 @@ typedef struct ofq2_tri_state_s {
 #define HLP_GPU_CAP_INDEXED_FETCH (1u << 24) /* indexed command-list fetch, status bit 17 */
 #define HLP_GPU_CAP_UPLOAD_CMD   (1u << 25) /* 0x67 fast-texture upload in the stream, status bit 18 */
 #define HLP_GPU_CAP_LIGHTMAP     (1u << 26) /* 0x66 lightmap unit in the fragment pipe, status bit 19 */
+#define HLP_GPU_CAP_SHADER       (1u << 27) /* 0x69 material shader + 0x61 Z-indexed fog, status bit 21 */
+/* Material shader (of_gpu_shader.h, os30 built with OS30_SHADER). Per pixel:
+ *   c = texel, times the vertex colour unless RAW
+ *   c = min(M, round(c * source * scale / M) + add), source WHITE (0), TINT or
+ *       LIGHTMAP (the 0x66 luxel), scale 1, 2 (DOUBLE) or 4 (QUAD)
+ *   c = lerp(c, target, weight / 256), or with FOG the 0x61 curve over the
+ *       Z-test depth (the table of hlp_fragment_fog_table)
+ *   c = lerp(c, post_target, post_weight / 256)
+ * DISCARD_ZERO drops texels 0x0000. The program applies to EVERY fragment,
+ * whatever the fragment state, until replaced: NULL restores legacy shading
+ * (a lit draw then gets the legacy 2 * texel * luxel). Any source other than
+ * LIGHTMAP switches the lightmap unit off. All calls return 0 and emit
+ * nothing without HLP_GPU_CAP_SHADER; the program is shadowed. */
+#define HLP_SHADER_TINT          (1u << 16)
+#define HLP_SHADER_LIGHTMAP      (2u << 16)
+#define HLP_SHADER_DOUBLE        (1u << 18)
+#define HLP_SHADER_RAW           (1u << 19)
+#define HLP_SHADER_DISCARD_ZERO  (1u << 20)
+#define HLP_SHADER_QUAD          (1u << 22)
+#define HLP_SHADER_FOG           (1u << 9)
+typedef struct {
+    uint32_t flags;
+    uint16_t tint,add,target,weight,post_target,post_weight; /* RGB565 colours, weights 0..256 */
+} hlp_shader_t;
+extern int hlp_shader_ready; /* HLP_GPU_CAP_SHADER */
+int HLP_GPU_SetShaderEmit(const hlp_shader_t *s);
+/* Post tint for programs set as NULL (legacy shading) until changed; weight 0
+ * ends it. Callers that pass a program put the tint in it themselves. */
+void HLP_GPU_SetPostTint(uint16_t target,uint16_t weight);
+static inline int HLP_GPU_SetShader(const hlp_shader_t *s)
+{
+    return hlp_shader_ready?HLP_GPU_SetShaderEmit(s):0;
+}
+/* The fog curve of the last HLP_GPU_LoadFogTable is still in the GPU (a GPU
+ * reset clears it; reload when this returns 0). Shader cores only. */
+int HLP_GPU_ShaderFogLoaded(void);
 /* Write words into fast texture memory with command 0x67: ordered in the
  * command stream, so it needs no idle GPU, no fence and no MMIO. `flush`
  * drops the texture cache after the last word (set it on the last upload of
@@ -470,6 +506,10 @@ extern uint32_t ofq2_stat_tristate;	/* sticky 0x4A (re-)arms emitted */
 extern uint32_t ofq2_stat_2d_us;
 int OFQ2_QueueStats(uint32_t out[14]);
 void OFQ2_QueueDrain(void);
+/* Frame boundary: drain, then let the queue switch (mode 0 off, 1 on, 2 auto). */
+void OFQ2_QueueFrame(int mode);
+/* Since start: frames ended with the queue on, on/off switches. */
+void OFQ2_QueueCounters(uint32_t out[2]);
 void OFQ2_RingStats(uint32_t *waits, uint32_t *spins,
 	uint32_t *dma_waits, uint32_t *dma_spins);
 
