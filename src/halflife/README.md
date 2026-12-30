@@ -273,7 +273,7 @@ modes directly (`port.mk`).
 
 `pgo-profile.tar.xz` is the profile of the renderer at the commit before the
 one that added it. With it, that source gives the tested ELF (SHA-256
-`f0b42765...edae7`) without training:
+`def33438...d1a8acb`) without training:
 
 ```sh
 mkdir -p build/pgo && tar -C build/pgo -xJf src/halflife/pgo-profile.tar.xz
