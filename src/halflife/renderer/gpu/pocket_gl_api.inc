@@ -30,7 +30,7 @@ static void hlp_gl_AlphaFunc(GLenum fn,float ref)
 {hlp_state_flush(fn!=hlp_alpha_func||(ref<0?0:ref>1?1:ref)!=hlp_alpha_ref);hlp_alpha_func=fn;hlp_alpha_ref=ref<0?0:ref>1?1:ref;}
 static void hlp_gl_DepthFunc(GLenum fn){hlp_world_flush();if(fn!=hlp_depth_func)hlp_light_finish();hlp_depth_func=fn;}
 static void hlp_gl_Scissor(int x,int y,int w,int h)
-{hlp_world_flush();hlp_scissor[0]=x;hlp_scissor[1]=y;hlp_scissor[2]=w;hlp_scissor[3]=h;}
+{hlp_world_flush();w=hlp_column(x+w);x=hlp_column(x);w-=x;hlp_scissor[0]=x;hlp_scissor[1]=y;hlp_scissor[2]=w;hlp_scissor[3]=h;}
 static void hlp_gl_Fogf(GLenum p,float v)
 {hlp_world_flush();
     switch(p){case GL_FOG_MODE:hlp_fog_mode=v;break;case GL_FOG_DENSITY:hlp_fog_density=v;break;
@@ -397,7 +397,10 @@ static void hlp_gl_ReadPixels(int x,int y,int w,int h,GLenum format,GLenum type,
     size_t stride=((size_t)w*channels+hlp_pack_alignment-1)&~(size_t)(hlp_pack_alignment-1);
     for(int j=0;j<h;j++) for(int i=0;i<w;i++) {
         uint8_t *p=(uint8_t *)dest+j*stride+i*channels;
-        int xx=x+i,yy=ofgl_fb_height-1-(y+j);
+        int xx=x+i,yy=y+j;
+        if(hlp_read_half){xx*=2;yy*=2;}
+        if(ofgl_fb_wide)xx=xx*4/5;
+        yy=ofgl_fb_height-1-yy;
         uint16_t c=0;
         if(xx>=0&&xx<ofgl_fb_width&&yy>=0&&yy<ofgl_fb_height)
             c=ofgl_fb16()[yy*ofgl_fb_stride_px()+xx];

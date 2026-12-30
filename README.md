@@ -2,7 +2,7 @@
 
 A native port of Valve's **Half-Life** (1998) to the
 [Analogue Pocket](https://www.analogue.co/pocket), built on the
-[openfpgaOS SDK](https://github.com/openfpgaOS/openfpgaSDK) 1.1. The engine is
+[openfpgaOS SDK](https://github.com/openfpgaOS/openfpgaSDK) 1.2. The engine is
 [Xash3D FWGS](https://github.com/FWGS/xash3d-fwgs) with
 [hlsdk-portable](https://github.com/FWGS/hlsdk-portable) game code, running on
 the RISC-V soft CPU. The openfpgaOS os30 GPU draws the world, models and effects
@@ -54,6 +54,15 @@ L1 and R1 are modifiers, and Select adds the extra actions Half-Life needs.
 On a controller in the dock, the left stick walks and strafes, the right stick
 looks, R2 fires, L2 is alternate fire, R3 selects the last weapon and L3 locks
 crouch. Quickload is in the menu (Load Game).
+
+A keyboard and a mouse in the dock work as well, in any USB port.
+
+## Resolution
+
+**Options → Video → Resolution** offers 320x240 (the default), 512x480 and
+640x480. The higher ones are sharper but slower. In simulation, 640x480 lost 10
+to 17% of the frame rate in two fights and 41% in a quiet room; 512x480 lost 5
+to 12% and 29%. The setting is kept with your saves.
 
 ## Saves
 

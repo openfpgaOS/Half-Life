@@ -30,15 +30,16 @@ static const uint8_t splash_glyphs[7][8] = {
     {0x18,0x3c,0x66,0x66,0x7e,0x66,0x66,0x00}, {0x7c,0x66,0x66,0x66,0x66,0x66,0x7c,0x00},
     {0x3c,0x18,0x18,0x18,0x18,0x18,0x3c,0x00}, {0x66,0x76,0x7e,0x7e,0x6e,0x66,0x66,0x00},
     {0x3c,0x66,0x60,0x6e,0x66,0x66,0x3c,0x00}};
-void hlp_splash_draw(uint16_t *pixels, unsigned stride)
+void hlp_splash_draw(uint16_t *pixels, unsigned stride, unsigned width, unsigned height)
 {
-    for (unsigned y = 0; y < HLP_HEIGHT; ++y) memset(pixels + y * stride, 0, HLP_WIDTH * 2);
-    const unsigned x0 = (HLP_WIDTH - 7 * 16) / 2, y0 = HLP_HEIGHT - 40;
+    for (unsigned y = 0; y < height; ++y) memset(pixels + y * stride, 0, width * 2);
+    const unsigned sx = width / 160, sy = height / 120;
+    const unsigned x0 = (width - 7 * 8 * sx) / 2, y0 = height - 20 * sy;
     for (unsigned c = 0; c < 7; ++c)
-        for (unsigned y = 0; y < 16; ++y)
-            for (unsigned x = 0; x < 16; ++x)
-                if (splash_glyphs[c][y / 2] & (0x80 >> (x / 2)))
-                    pixels[(y0 + y) * stride + x0 + c * 16 + x] = 0xfda6; /* the game's orange */
+        for (unsigned y = 0; y < 8 * sy; ++y)
+            for (unsigned x = 0; x < 8 * sx; ++x)
+                if (splash_glyphs[c][y / sy] & (0x80 >> (x / sx)))
+                    pixels[(y0 + y) * stride + x0 + c * 8 * sx + x] = 0xfda6; /* the game's orange */
 }
 /* Nothing on screen for 45 s means the start has hung: bring the messages
  * back. Counted by the display, so a stuck main loop cannot stop it. */
@@ -85,7 +86,7 @@ int hlp_init(void)
     of_video_mode_t actual;
     of_video_get_mode(&actual);
     if (actual.color_mode == OF_VIDEO_MODE_RGB565 && actual.width == HLP_WIDTH && actual.height == HLP_HEIGHT) {
-        hlp_splash_draw((uint16_t *)of_video_surface(), actual.stride / 2);
+        hlp_splash_draw((uint16_t *)of_video_surface(), actual.stride / 2, HLP_WIDTH, HLP_HEIGHT);
         of_video_flip();
         of_video_wait_flip();
         hlp_boot_screen(1);
@@ -125,6 +126,22 @@ void hlp_poll_input(hlp_input *out, int menu)
     of_input_poll_p0();
     hlp_input_translate(&input_history, _of_input_p0.buttons,
         _of_input_p0.joy_lx, _of_input_p0.joy_ly, _of_input_p0.joy_rx, _of_input_p0.joy_ry, menu, out);
+}
+
+void hlp_poll_desk(hlp_desk *out)
+{
+    _Static_assert(sizeof(out->pressed) == sizeof(((of_keyboard_state_t *)0)->keys_pressed), "Keyboard map changed");
+    of_keyboard_state_t keyboard;
+    of_mouse_state_t mouse;
+    of_input_keyboard_state(&keyboard);
+    of_input_mouse_state(&mouse);
+    memcpy(out->pressed, keyboard.keys_pressed, sizeof(out->pressed));
+    memcpy(out->released, keyboard.keys_released, sizeof(out->released));
+    out->modifiers = keyboard.modifiers;
+    out->buttons = mouse.buttons;
+    out->buttons_pressed = mouse.buttons_pressed;
+    out->dx = mouse.dx;
+    out->dy = mouse.dy;
 }
 
 uint64_t hlp_time_us(void)

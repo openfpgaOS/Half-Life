@@ -2791,12 +2791,12 @@ static void Con_DrawSolidConsole( int lines )
         }
         return;
     }""")])
-    # One 320x240 mode, one renderer, no windows and no swap interval: the Video
-    # modes page changes nothing, so Video opens the options directly.
+    # One renderer, no windows and no swap interval: of the Video modes page only
+    # the resolution matters, so Video opens the options, which get that choice.
     overlay.patch("3rdparty/mainui/menus/Configuration.cpp", [
         ("PC_VIDEO, UI_Video_Menu, QMF_NOTIFY", "PC_VIDEO, UI_VidOptions_Menu, QMF_NOTIFY")])
-    # Options that change nothing on this renderer (texture filtering, HUD scale
-    # at 320x240) or are locked above (VBO, detail textures) are not offered.
+    # Options that change nothing on this renderer (texture filtering, HUD
+    # scale) or are locked above (VBO, detail textures) are not offered.
     hidden = {"detailtex": 50, "vbo": 50, "filtering": 50, "hudscale": 50}
     video_options = "3rdparty/mainui/menus/VideoOptions.cpp"
     overlay.patch(video_options, [
@@ -2804,6 +2804,42 @@ static void Con_DrawSolidConsole( int lines )
             ("\tAddItem( " + item + " );", "\t// Pocket: no effect: " + item),
             ("\t" + item + ".WriteCvar();\n", ""),
             ("\t" + item + ".SetCoord( 72, height );\n\theight += " + str(step) + ";\n", ""))])
+    overlay.amend(video_options, [
+        ('#include "CheckBox.h"\n', '#include "CheckBox.h"\n#include "SpinControl.h"\n#include "BaseArrayModel.h"\n'),
+        ("class CMenuVidOptions : public CMenuFramework\n{", """// The engine's list of video modes (src/halflife/xash/video.c).
+class CMenuResolutions : public CMenuBaseArrayModel
+{
+public:
+	void Update() override { }
+	int GetRows() const override
+	{
+		int n = 0;
+		while( EngFuncs::GetModeString( n )) n++;
+		return n;
+	}
+	const char *GetText( int i ) override { return EngFuncs::GetModeString( i ); }
+};
+
+class CMenuVidOptions : public CMenuFramework
+{"""),
+        ("\tCMenuCheckBox\tvbo;\n", "\tCMenuResolutions\tresolutions;\n\tCMenuSpinControl\tresolution;\n\tCMenuCheckBox\tvbo;\n"),
+        ("\t// gamma and brightness is already written\n\n\tCMenuFramework::SaveAndPopMenu();\n", """	// gamma and brightness is already written
+
+	CMenuFramework::SaveAndPopMenu();
+
+	// Between two frames, when this page is closed.
+	int mode = (int)resolution.GetCurrentValue();
+	if( mode != (int)EngFuncs::GetCvarFloat( "vid_mode" ))
+		EngFuncs::ClientCmdF( false, "vid_setmode %i\\n", mode );
+"""),
+        ("\tfiltering.szName = L( \"Texture filtering\" );\n", """	resolution.szName = L( "GameUI_Resolution" );
+	resolution.Setup( &resolutions );
+	resolution.SetRect( 72, height + 56, 280, 44 );
+
+	filtering.szName = L( "Texture filtering" );
+"""),
+        ("\tAddItem( overbright );\n", "\tAddItem( overbright );\n\tAddItem( resolution );\n"),
+        ("void CMenuVidOptions::Reload()\n{\n", "void CMenuVidOptions::Reload()\n{\n\tresolution.SetCurrentValue( EngFuncs::GetCvarFloat( \"vid_mode\" ));\n")])
     main_menu = "3rdparty/mainui/menus/Main.cpp"
     overlay.patch(main_menu, [
         ("\tbool KeyDown( int key ) override;", "\tbool KeyDown( int key ) override;\n\tvoid Draw() override;"),
@@ -2828,9 +2864,9 @@ void CMenuMain::Draw()
 {
     CMenuFramework::Draw();
     EngFuncs::DrawSetTextColor( 255, 180, 48 );
-    EngFuncs::DrawConsoleString( Point( 30, 25 ), "HALF-LIFE" );
+    EngFuncs::DrawConsoleString( Point( 30, 25 ) * ( ScreenHeight / 240 ), "HALF-LIFE" );
     EngFuncs::DrawSetTextColor( 210, 210, 210 );
-    EngFuncs::DrawConsoleString( Point( 30, 216 ), "A: select   B: back" );
+    EngFuncs::DrawConsoleString( Point( 30, 216 ) * ( ScreenHeight / 240 ), "A: select   B: back" );
 }""")])
     # Stock Half-Life uses WAV effects and MP3 music. Optional Ogg codecs and
     # network voice are excluded from this single-player Pocket configuration.
@@ -2916,9 +2952,19 @@ void CMenuMain::Draw()
          "\t\tCon_Printf( S_ERROR \"%s: can't open %s for write\\n\", __func__, name );\n\t\tSaveFinish( pSaveData );\n        HLP_SaveEnd();\n"),
         ("\tDirectoryCopy( hlPath, pFile );\n\tSaveFinish( pSaveData );\n\tFS_Close( pFile );\n",
          "\tDirectoryCopy( hlPath, pFile );\n\tSaveFinish( pSaveData );\n\tFS_Close( pFile );\n    HLP_SaveEnd();\n")])
+    # The console font also writes the menu: twice the size on 480 lines.
+    overlay.amend("engine/client/console.c", [
+        ("\tfloat scale = con_fontscale.value;\n", "\tfloat scale = con_fontscale.value * ( refState.height >= 480 ? 2 : 1 );\n"),
+        ("\tCon_LoadConchars();\n\tCon_CheckResize();\n", "\tstatic int lines;\n\tif( lines && lines != refState.height ) Con_InvalidateFonts();\n"
+         "\tlines = refState.height;\n\tCon_LoadConchars();\n\tCon_CheckResize();\n")])
     # The picture of a save is half the screen, averaged, instead of 267x200
     # through the general resampler: 100 ms and two thirds of its size.
+    # At 640x480 every second pixel and row is read: the same picture as at 320x240.
     overlay.amend("ref/gl/gl_backend.c", [
+        ("\tr_shot->width = (gpGlobals->width + 3) & ~3;\n\tr_shot->height = (gpGlobals->height + 3) & ~3;\n",
+         "\textern int hlp_read_half;\n\thlp_read_half = shot_type == VID_MINISHOT && gpGlobals->width == 640;\n"
+         "\tr_shot->width = (( gpGlobals->width >> hlp_read_half ) + 3) & ~3;\n\tr_shot->height = (( gpGlobals->height >> hlp_read_half ) + 3) & ~3;\n"),
+        ("GL_RGBA, GL_UNSIGNED_BYTE, r_shot->buffer );\n", "GL_RGBA, GL_UNSIGNED_BYTE, r_shot->buffer );\n\thlp_read_half = 0;\n"),
         ("\tswitch( shot_type )\n\t{\n\tcase VID_SCREENSHOT:\n\t\tbreak;",
          "    if( shot_type == VID_MINISHOT && !( r_shot->width & 1 ) && !( r_shot->height & 1 ) && r_shot->width <= 640 )\n    {\n"
          "        const int w=r_shot->width;const byte *in=r_shot->buffer;byte *out=r_shot->buffer;\n"

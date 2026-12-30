@@ -16,7 +16,8 @@
 #ifndef GL_CLAMP_TO_EDGE
 #define GL_CLAMP_TO_EDGE 0x812f
 #endif
-int HLP_GL_Init(void *unused);
+int HLP_GL_Init(void *size);
+int HLP_GL_SetMode(int width, int height);
 void HLP_GL_EndFrame(void);
 void HLP_GL_Shutdown(void);
 void *HLP_GL_GetProcAddress(const char *name);

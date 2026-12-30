@@ -179,7 +179,8 @@ static void hlp_cpu_span(void *data,int y,int x0,int x1)
     if(tr->fast_mode){hlp_cpu_fast_span(tr,y,x0,x1);return;}
     const ofgl_cvert_t *a=tr->v[0],*b=tr->v[1],*c=tr->v[2];
     uint16_t *fb=ofgl_fb16()+y*ofgl_fb_stride_px();
-    uint16_t *zb=(uint16_t *)ofgl_zbuf+y*ofgl_fb_width;
+    uint16_t *zb=(uint16_t *)(ofgl_zbuf+y*ofgl_z_major);
+    if(ofgl_depth_test)hlp_depth_cpu=1;
     float dy=y+0.5f-tr->y[0];
     for(int x=x0;x<x1;x++){
         int32_t iz=(uint32_t)tr->depth[0]+(uint32_t)tr->depth[1]*x+(uint32_t)tr->depth[2]*y;

@@ -1983,6 +1983,30 @@ OFQ2_ClearRect(uint8_t *dst, int stride, int w, int h, uint8_t color)
 	ofq2_pending = true;
 }
 
+/* A large depth buffer that only the GPU reads is marked as cleared instead of
+ * written, on a core that can: flag 0x100 of CLEAR_RECT. GPU_STATUS bit 22 is
+ * the mark, bit 24 its larger size (1280 bytes by 511 rows). */
+void
+OFQ2_ClearDepth(uint8_t *dst, int stride, int h, int cpu)
+{
+#ifndef OF_PC
+	uint32_t can = GPU_STATUS;
+
+	if (ofq2_ready && dst && !cpu && stride > 640 && stride <= 1280 && h <= 511 &&
+		!(stride & 63) && !((uintptr_t)dst & 63) && (can >> 22 & 1) && (can >> 24 & 1))
+	{
+		_gpu_cmd_header(GPU_CMD_CLEAR_RECT, 3);
+		_gpu_ring_write((uint32_t)(uintptr_t)dst);
+		_gpu_ring_write(((uint32_t)stride << 16) | (uint32_t)h);
+		_gpu_ring_write(((uint32_t)stride << 16) | 0x100u);
+		ofq2_tristate_dirty = true;
+		ofq2_pending = true;
+		return;
+	}
+#endif
+	OFQ2_ClearRect(dst, stride, stride, h, 0);
+}
+
 int
 OFQ2_HasPendingWork(void)
 {

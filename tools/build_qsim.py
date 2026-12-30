@@ -145,6 +145,17 @@ TIMING_ONLY = {
     # The dithered texture filter is off until a program sets its register
     # bit. The game does; the model ignores the bit and draws without it.
     "INCLUDE_TEX_DITHER", "TEX_DITHER_4X4", "TEX_DITHER_MAG", "INCLUDE_TEX_PALETTE",
+    # TEX_BILINEAR=1 (core 1.2.0): the same register bit switches on a bilinear
+    # filter and the dithering of shaded colours instead. With the bit off the
+    # pixels are the same; openfpgaCore checks that with gpu-bilinear-os30.
+    "INCLUDE_TEX_BILINEAR", "INCLUDE_OUT_DITHER",
+    # BLEND_FLOW=1: see-through surfaces in less time, the same pixels, checked
+    # in openfpgaCore with gpu-blend-flow-os30.
+    "INCLUDE_BLEND_EARLY", "INCLUDE_BLEND_PASS", "INCLUDE_BLEND_PREFINISH", "INCLUDE_BLEND_RESTART",
+    "INCLUDE_BLEND_READAHEAD", "BLEND_NO_WAITLOOK", "INCLUDE_TIMING_158", "OS30_FIT_MARGIN_PS=500",
+    "OS30_FIT_HOLD_PS=180",
+    # DOCK_INPUT=1: the controller words wait in a memory instead of registers.
+    "INCLUDE_PAD_MEM",
     # Commands a program has to ask for, and Half-Life does not: depth clears
     # marked as GPU only, and the constant screen tint.
     "INCLUDE_RC_FAST_CLEAR", "INCLUDE_SCREEN_TINT",
@@ -152,7 +163,8 @@ TIMING_ONLY = {
 # Hardware the model has no counterpart for and the guest cannot observe
 # through it: the UART (GC_NO_UART removes it), the SM64 raw-LOAD alias view
 # (GC_NO_ALIAS), sysreg diagnostic words (EXCLUDE_SYSREG_DIAG_READBACK).
-NOT_OBSERVABLE = {"GC_NO_UART", "GC_NO_ALIAS", "EXCLUDE_SYSREG_DIAG_READBACK"}
+# PS/2 ports of the Analogizer: only the kernel reads them.
+NOT_OBSERVABLE = {"GC_NO_UART", "GC_NO_ALIAS", "EXCLUDE_SYSREG_DIAG_READBACK", "INCLUDE_ANALOGIZER_PS2"}
 # Clock selection: caps->cpu_freq_hz (core_top.v CLK_HZ). The modelled clock
 # and timer tick stay the measurement model's.
 CLOCKS = {"INCLUDE_OS30_SDRAM166": 83_000_000, "INCLUDE_CLK90": 90_000_000,
@@ -169,7 +181,7 @@ FORBIDDEN = {"INCLUDE_PARAM_TRI", "INCLUDE_PARAM_TRI_RECS", "INCLUDE_COMBINE", "
 MAPPED = {"INCLUDE_HLP_FRAGMENT", "INCLUDE_HLP_ALPHA", "INCLUDE_HLP_WIDE", "INCLUDE_HLP_POLYGON_OFFSET",
           "INCLUDE_HLP_FETCH", "INCLUDE_TEX_MEM", "EXCLUDE_GPU_PARAM_SPAN_LIST", "INCLUDE_COMPACT_SPAN",
           "INCLUDE_COLUMN_LIST", "INCLUDE_PALETTE", "INCLUDE_TRANSLUC", "INCLUDE_PARAM_SPAN_Q29",
-          "INCLUDE_ANALOGIZER", "INCLUDE_LINK", "GC_NO_MIRROR", "GC_TRUECOLOR_ONLY", *GC_MODEL}
+          "INCLUDE_ANALOGIZER", "INCLUDE_ANALOGIZER_VGA", "INCLUDE_LINK", "GC_NO_MIRROR", "GC_TRUECOLOR_ONLY", *GC_MODEL}
 # gpu_config_t switches for parameters a core leaves out (gpu_core.v drains
 # those commands as CMDCLS_NONE).
 ABSENT = {"INCLUDE_COMPACT_SPAN": "HLP_QSIM_CORE_NO_COMPACT_SPAN",
@@ -184,7 +196,7 @@ ABSENT = {"INCLUDE_COMPACT_SPAN": "HLP_QSIM_CORE_NO_COMPACT_SPAN",
 CAPS_RULES_SHA256 = {
     "HW_FEATURES_RESOLVED": "219e548e8e9d3c51cd1088919a06101af33036a61a5e949661d6cf390acbb28d",
     "FEAT_LINK": "302311926120a6d307b71d3dcd1cbdd770b533c8934d604eba8468e67a7ce397",
-    "periph_parameters": "86d275a598e1cb3022877876ddf0886bf79340190e7c1df8dcfddf15e20a0002",
+    "periph_parameters": "185f522c29276fa895d17437fa93a7cb480c2121efbc409b408b1f8552c11753",
 }
 
 
@@ -223,7 +235,7 @@ def core_hw_features(macros):
         ("INCLUDE_PARAM_SPAN_Q29" in m, 0x0004_0000),          # bit 18
         (True, 0x0000_0340),                                   # MIDI, FPU, save slots
         ("INCLUDE_LINK" in m, 0x0000_0004),                    # bit 2
-        ("INCLUDE_ANALOGIZER" in m, 0x0000_0008),              # bit 3
+        (bool(m & {"INCLUDE_ANALOGIZER", "INCLUDE_ANALOGIZER_VGA"}), 0x0000_0008),              # bit 3
         ("INCLUDE_HW_MIXER" in m, 0x0000_0002),                # bit 1
         ("INCLUDE_PARAM_TRI" in m, 0x0008_0000),               # bit 19
         ("INCLUDE_VERT_TRI" in m, 0x0010_0000),                # bit 20

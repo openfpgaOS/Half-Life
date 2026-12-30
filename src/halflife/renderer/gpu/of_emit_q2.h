@@ -433,6 +433,8 @@ int OFQ2_DrawVertTriRGB(const int16_t x[3], const int16_t y[3],
 		const int32_t s[3], const int32_t t[3], const int32_t zi[3],
 		const uint16_t rgb[3], const int32_t depth[3]);
 void OFQ2_ClearRect(uint8_t *dst, int stride, int w, int h, uint8_t color);
+/* The whole depth buffer, rows without gaps. cpu: the CPU reads it as well. */
+void OFQ2_ClearDepth(uint8_t *dst, int stride, int h, int cpu);
 int HLP_GPU_Clear565(uint8_t *dst,int stride,int width,int height,uint16_t color);
 
 /* Upload a 64x256 colormap (16 KB) into GPU palookup slot 0-15 so span

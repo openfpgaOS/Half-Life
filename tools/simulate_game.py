@@ -155,7 +155,8 @@ class Runner:
         pictures = sorted((out / "ppm").glob("*.ppm"))
         for picture in pictures:
             pixels = picture.read_bytes()
-            require(pixels.startswith(b"P6\n320 240\n255\n") and len(pixels) == 15 + 320 * 240 * 3,
+            size = re.match(rb"P6\n(320 240|512 480|640 480)\n255\n", pixels)
+            require(size and len(pixels) == 15 + math.prod(map(int, size[1].split())) * 3,
                     f"{name}: invalid RGB565-derived presentation")
         record = {"name": name, "command": command, "frames": summary["frames"],
                   "maps": sorted({s["map"] for s in states}), "audio_frames": int(audio[1]),
