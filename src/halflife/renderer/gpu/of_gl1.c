@@ -3064,6 +3064,12 @@ ofgl_geometry_tri(int i0, int i1, int i2, ofgl_cvert_t *a,
  * ofgl_band_far says which of the two, see OFGL_BAND_NEAR. */
 #define OFGL_BOUNDS_VIEW 1
 #define OFGL_BOUNDS_GUARD 2
+/* Also inside the narrow band. A face drawn in two passes (texture, then
+ * light where the depth is equal) must take the same way both times, or the
+ * light misses pixels. How far a texture may stretch decides the way as well
+ * (ofgl_world_precision) and differs between the passes; only a face that
+ * reaches into the wide band comes near enough for that to matter. */
+#define OFGL_BOUNDS_NARROW 4
 /* Keep the compiler from fusing a product into a later addition: the result
  * must round exactly as the separate multiply and add always did. */
 #define OFGL_OPAQUE_F(x) __asm__("" : "+f"(x))
@@ -3099,6 +3105,7 @@ ofgl_box_bounds(const float center[3], const float extent[3], float *min_z, floa
 	const float near_z = dmr[0] + ofgl_pc_near;
 	const float far_z = dpr[0] + ofgl_pc_near;
 	const float band = __builtin_fminf(__builtin_fmaf(near_z, OFGL_BAND_SLOPE, OFGL_BAND_NEAR), ofgl_band_far);
+	const float nx = (OFGL_GUARD_X - 2) * near_z, ny = (OFGL_GUARD_Y - 2) * near_z;
 	float gx = __builtin_fmaxf(band, OFGL_GUARD_X - 2) * near_z;
 	float gy = __builtin_fmaxf(band, OFGL_GUARD_Y - 2) * near_z;
 	OFGL_OPAQUE_F(gx);
@@ -3107,12 +3114,14 @@ ofgl_box_bounds(const float center[3], const float extent[3], float *min_z, floa
 	int view = (dmr[1] < 0.0f) | (dmr[2] < 0.0f) | (dmr[3] < 0.0f) | (dmr[4] < 0.0f);
 	int guard = (dmr[1] + gx < 0.0f) | (dmr[2] + gx < 0.0f) |
 		(dmr[3] + gy < 0.0f) | (dmr[4] + gy < 0.0f);
+	int wide = (dmr[1] + nx < 0.0f) | (dmr[2] + nx < 0.0f) |
+		(dmr[3] + ny < 0.0f) | (dmr[4] + ny < 0.0f);
 	if (dpr[0] < 0.0f) return -1;
 	*min_z = near_z;
 	*max_z = far_z;
 	if (out) return -1;
 	if (dmr[0] < 0.0f) return 0;
-	return (view ? 0 : OFGL_BOUNDS_VIEW) | (guard ? 0 : OFGL_BOUNDS_GUARD);
+	return (view ? 0 : OFGL_BOUNDS_VIEW) | (guard ? 0 : OFGL_BOUNDS_GUARD) | (wide ? 0 : OFGL_BOUNDS_NARROW);
 }
 
 static int
@@ -3489,7 +3498,7 @@ OFGL_DrawWorldPolys(ofgl_world_poly_t *const *polys, int count)
 		/* The raw path has fixed zi=256/z. Bound s*zi and t*zi below the
 		 * derive saturation threshold. Near/guard-crossing faces retain CPU
 		 * clipping; ordinary viewport crossings stay on the geometry worker. */
-		unsigned reason = !geometry ? 1 : !(inside&OFGL_BOUNDS_GUARD) ? 2 :
+		unsigned reason = !geometry ? 1 : !(inside&(want_lit?OFGL_BOUNDS_GUARD:OFGL_BOUNDS_NARROW)) ? 2 :
 			!p->xyz_ok ? 3 : !p->raw_ok ? 4 : min_z < 16.0f ? 5 : max_z > (p->word_stride==6?16384.0f:4096.0f) ? 6 :
 			min_z < p->max_st / 32.0f ? 7 : !ofgl_world_precision(p->max_st, min_z, max_z) ? 8 : 0;
 		/* A clipped/unsupported triangle may have restored constant bias. */
