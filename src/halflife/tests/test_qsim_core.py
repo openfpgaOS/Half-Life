@@ -83,7 +83,7 @@ class CoreProfileTests(unittest.TestCase):
         project = ROOT / "build/sdk-os30-core"
         macros, _ = core_profile.macros(project)
         build_qsim.check_core(project, macros)
-        self.assertEqual(build_qsim.core_hw_features(macros), 0x23136753)
+        self.assertEqual(build_qsim.core_hw_features(macros), 0x2313675b)   # bit 3: Analogizer video
 
 
 if __name__ == "__main__":

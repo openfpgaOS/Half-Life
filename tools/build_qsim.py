@@ -163,8 +163,10 @@ TIMING_ONLY = {
 # Hardware the model has no counterpart for and the guest cannot observe
 # through it: the UART (GC_NO_UART removes it), the SM64 raw-LOAD alias view
 # (GC_NO_ALIAS), sysreg diagnostic words (EXCLUDE_SYSREG_DIAG_READBACK).
-# PS/2 ports of the Analogizer: only the kernel reads them.
-NOT_OBSERVABLE = {"GC_NO_UART", "GC_NO_ALIAS", "EXCLUDE_SYSREG_DIAG_READBACK", "INCLUDE_ANALOGIZER_PS2"}
+# PS/2 ports of the Analogizer and the link port (ChisLink, link cable, wireless adapter): only
+# the kernel reads them.
+NOT_OBSERVABLE = {"GC_NO_UART", "GC_NO_ALIAS", "EXCLUDE_SYSREG_DIAG_READBACK", "INCLUDE_ANALOGIZER_PS2",
+                  "INCLUDE_LINK_GBA", "INCLUDE_LINK_CABLE", "INCLUDE_LINK_CABLE_FAST"}
 # Clock selection: caps->cpu_freq_hz (core_top.v CLK_HZ). The modelled clock
 # and timer tick stay the measurement model's.
 CLOCKS = {"INCLUDE_OS30_SDRAM166": 83_000_000, "INCLUDE_CLK90": 90_000_000,

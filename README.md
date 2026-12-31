@@ -2,7 +2,7 @@
 
 A native port of Valve's **Half-Life** (1998) to the
 [Analogue Pocket](https://www.analogue.co/pocket), built on the
-[openfpgaOS SDK](https://github.com/openfpgaOS/openfpgaSDK) 1.2. The engine is
+[openfpgaOS SDK](https://github.com/openfpgaOS/openfpgaSDK) 1.3. The engine is
 [Xash3D FWGS](https://github.com/FWGS/xash3d-fwgs) with
 [hlsdk-portable](https://github.com/FWGS/hlsdk-portable) game code, running on
 the RISC-V soft CPU. The openfpgaOS os30 GPU draws the world, models and effects
@@ -57,8 +57,9 @@ crouch. The left stick also moves through the menus. Quickload is in the menu
 (Load Game).
 
 An Xbox Wireless Controller works the same way without the dock, through a
-ChisLink on the link port, with a core and OS that support it. View is Select
-and Menu is Start; the letter buttons keep their letters.
+ChisLink on the link port. It connects by itself after the start, which can take
+30 seconds. The first time, hold its pair button until the light blinks fast.
+View is Select and Menu is Start; the letter buttons keep their letters.
 
 A keyboard and a mouse in the dock work as well, in any USB port.
 

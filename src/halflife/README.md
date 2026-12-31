@@ -3,7 +3,7 @@
 A native RV32 port of [Xash3D FWGS](https://github.com/FWGS/xash3d-fwgs) and
 [hlsdk-portable](https://github.com/FWGS/hlsdk-portable) to openfpgaOS. The
 engine, client and server link into one static RV32IMAFC/ILP32F application
-that runs on the SDK's unmodified os30 runtime (`runtime/pocket`, SDK 1.2.0).
+that runs on the SDK's unmodified os30 runtime (`runtime/pocket`, SDK 1.3.0).
 Since SDK 0.9.10, the standard os30 image is the Half-Life GPU profile, so
 the port builds no FPGA of its own. `src/halflife/vendor/sdk-runtime.json`
 records the exact runtime and core it ships with.
@@ -271,9 +271,8 @@ the saved profile. Objects, maps and ELFs stay under `build/pgo`, so the
 normal build is unaffected. `PGO=generate|use` on `make elf` selects the
 modes directly (`port.mk`).
 
-`pgo-profile.tar.xz` is the profile of the renderer at the commit before the
-one that added it. With it, that source gives the tested ELF (SHA-256
-`def33438...d1a8acb`) without training:
+`pgo-profile.tar.xz` is the profile of the released program. With it, the source
+of 0.8.0 gives the released ELF (SHA-256 `1931cd85...8fdecefb`) without training:
 
 ```sh
 mkdir -p build/pgo && tar -C build/pgo -xJf src/halflife/pgo-profile.tar.xz
@@ -281,11 +280,11 @@ python3 tools/pgo.py build
 ```
 
 GCC's checksums include the full path of the sources, so the profile fits only
-a checkout at `/home/alberto/Repos/openfpga-hlspeed/w`. A checkout elsewhere can
-be put there for the build:
+a checkout at the path it was trained in, which is in the archive as `path.txt`.
+A checkout elsewhere can be put there for the build:
 
 ```sh
-P=/home/alberto/Repos/openfpga-hlspeed/w   # an existing, empty folder will do
+P=$(cat build/pgo/profile/path.txt)   # make this folder first; it can be empty
 unshare -rm sh -c "mount --bind $PWD $P && cd $P && python3 tools/pgo.py build"
 ```
 
