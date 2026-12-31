@@ -53,7 +53,12 @@ L1 and R1 are modifiers, and Select adds the extra actions Half-Life needs.
 
 On a controller in the dock, the left stick walks and strafes, the right stick
 looks, R2 fires, L2 is alternate fire, R3 selects the last weapon and L3 locks
-crouch. Quickload is in the menu (Load Game).
+crouch. The left stick also moves through the menus. Quickload is in the menu
+(Load Game).
+
+An Xbox Wireless Controller works the same way without the dock, through a
+ChisLink on the link port, with a core and OS that support it. View is Select
+and Menu is Start; the letter buttons keep their letters.
 
 A keyboard and a mouse in the dock work as well, in any USB port.
 

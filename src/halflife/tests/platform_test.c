@@ -196,6 +196,38 @@ static void check_controls(void)
     poll(HLP_L3, 0);
     assert(!in.held && in.released == HLP_DUCK);
 
+    /* Sticks: right turns right, down looks down, forward is up. */
+    pad = (hlp_input_history){0};
+    hlp_input_translate(&pad, 0, 32767, 0, 32767, 32767, 0, &in);
+    assert(in.strafe == 1 && in.forward == 0 && in.yaw == 1 && in.pitch == 1);
+    hlp_input_translate(&pad, 0, -32768, -32768, -32768, -32768, 0, &in);
+    assert(in.strafe == -1 && in.forward == 1 && in.yaw == -1 && in.pitch == -1);
+    /* A stick held while the menu opens must come back to the middle first. */
+    hlp_input_translate(&pad, 0, 0, -32768, 0, 0, 1, &in);
+    assert(!in.held);
+    hlp_input_translate(&pad, 0, 0, 0, 0, 0, 1, &in);
+    assert(!in.held);
+    const struct { int16_t x, y; uint32_t held; } pushes[] = {
+        {0, -32768, HLP_MENU_UP}, {0, 32767, HLP_MENU_DOWN}, {-32768, 9000, HLP_MENU_LEFT},
+        {32767, -9000, HLP_MENU_RIGHT}, {15000, 0, 0}, {0, -15000, 0}};
+    for (unsigned i = 0; i < sizeof(pushes) / sizeof(pushes[0]); ++i) {
+        hlp_input_translate(&pad, 0, pushes[i].x, pushes[i].y, 0, 0, 1, &in);
+        assert(in.held == pushes[i].held && in.pressed == pushes[i].held);
+        hlp_input_translate(&pad, 0, pushes[i].x / 2, pushes[i].y / 2, 0, 0, 1, &in);
+        assert(in.held == pushes[i].held && !in.pressed && !in.released);
+        hlp_input_translate(&pad, 0, 0, 0, 0, 0, 1, &in);
+        assert(!in.held && in.released == pushes[i].held);
+    }
+    /* A tap between two polls gives one press and one release. */
+    uint64_t last = 0;
+    fresh(0);
+    assert(hlp_input_taps(&last, 1000000, 0, HLP_A) == 0);
+    poll(hlp_input_taps(&last, 1045000, 0, HLP_R2), 0);
+    assert(in.pressed == HLP_ATTACK);
+    poll(hlp_input_taps(&last, 1090000, 0, 0), 0);
+    assert(!in.held && in.released == HLP_ATTACK);
+    assert(hlp_input_taps(&last, 9000000, HLP_B, HLP_A | HLP_B) == HLP_B);
+
     /* Turning: the same angle at any frame rate, slow first, capped. */
     float angle[3];
     const int rate[] = {15, 30, 120};

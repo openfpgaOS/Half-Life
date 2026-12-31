@@ -37,6 +37,8 @@ typedef struct {
     uint32_t raised;    /* held face buttons that went down while R1 was held */
     uint32_t dead;      /* held buttons that do nothing until pressed again */
     int menu, crouch;   /* last poll's context; crouch locked by L3 */
+    uint32_t stick;     /* menu direction of the left stick */
+    int stick_dead;     /* pushed since before the menu opened: does nothing */
 } hlp_input_history;
 /* Button turning starts slow, so that a tap aims finely, and speeds up while
  * held. Returns the average speed over dt seconds, signed. */
@@ -47,6 +49,10 @@ float hlp_turn_speed(hlp_turn *turn, float direction, float dt, float first, flo
 typedef struct { hlp_turn button; float stick; } hlp_look_axis;
 float hlp_look_delta(hlp_look_axis *axis, float button, float stick, float dt,
                      float first, float last);
+/* A wireless controller reports taps shorter than a frame in `pressed` alone.
+ * They count as held for one poll, but not those from a level load or another
+ * long gap, which are no longer meant. Returns the buttons for translate. */
+uint32_t hlp_input_taps(uint64_t *last_us, uint64_t now_us, uint32_t buttons, uint32_t pressed);
 void hlp_input_translate(hlp_input_history *history, uint32_t buttons,
                          int16_t lx, int16_t ly, int16_t rx, int16_t ry,
                          int menu, hlp_input *out);

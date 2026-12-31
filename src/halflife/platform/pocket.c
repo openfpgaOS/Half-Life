@@ -124,7 +124,9 @@ void hlp_video_present(void)
 void hlp_poll_input(hlp_input *out, int menu)
 {
     of_input_poll_p0();
-    hlp_input_translate(&input_history, _of_input_p0.buttons,
+    static uint64_t last;
+    uint32_t buttons = hlp_input_taps(&last, hlp_time_us(), _of_input_p0.buttons, _of_input_p0.buttons_pressed);
+    hlp_input_translate(&input_history, buttons,
         _of_input_p0.joy_lx, _of_input_p0.joy_ly, _of_input_p0.joy_rx, _of_input_p0.joy_ry, menu, out);
 }
 

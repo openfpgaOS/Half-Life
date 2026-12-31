@@ -47,6 +47,30 @@ float hlp_look_delta(hlp_look_axis *axis, float button, float stick, float dt,
     return stick * stick_dt + speed * button_dt;
 }
 
+uint32_t hlp_input_taps(uint64_t *last_us, uint64_t now_us, uint32_t buttons, uint32_t pressed)
+{
+    int recent = *last_us && now_us - *last_us < 250000;
+    *last_us = now_us;
+    return recent ? buttons | pressed : buttons;
+}
+
+/* The left stick as a d-pad for menus: one direction at a time, with a gap
+ * between push and release so that it does not flutter at the edge. */
+static uint32_t menu_stick(hlp_input_history *history, int entered, int16_t lx, int16_t ly)
+{
+    float x = axis(lx), y = axis(ly);
+    float ax = x < 0.0f ? -x : x, ay = y < 0.0f ? -y : y;
+    float most = ax > ay ? ax : ay;
+    if (entered) {
+        history->stick = 0;
+        history->stick_dead = most > 0.0f;
+    }
+    if (most < 0.3f) history->stick = 0, history->stick_dead = 0;
+    else if (most > 0.6f && !history->stick && !history->stick_dead)
+        history->stick = ax > ay ? (x < 0.0f ? HLP_LEFT : HLP_RIGHT) : (y < 0.0f ? HLP_UP : HLP_DOWN);
+    return history->stick;
+}
+
 /* The Quake port's layout: A fires, B uses, X jumps, Y crouches, L1 + Left
  * or Right strafes, R1 + A/B looks up/down and R1 + X/Y picks the next or
  * previous weapon. Select gives the extras Half-Life needs on top.
@@ -69,6 +93,7 @@ void hlp_input_translate(hlp_input_history *history, uint32_t buttons,
     if (buttons & HLP_SELECT) history->shifted |= down;
     else if (buttons & HLP_R) history->raised |= down & faces;
     menu = menu != 0;
+    int entered = menu && !history->menu;
     if (menu != history->menu) {
         /* A button held from the game must not press something in the menu,
          * nor the other way round. Walking simply goes on. */
@@ -82,6 +107,7 @@ void hlp_input_translate(hlp_input_history *history, uint32_t buttons,
     uint32_t shifted = live & history->shifted, raised = live & history->raised;
     uint32_t plain = live & ~history->shifted & ~history->raised;
     if (menu) {
+        live |= menu_stick(history, entered, lx, ly);
         if (live & HLP_A) out->held |= HLP_ACCEPT;
         if (live & HLP_B) out->held |= HLP_BACK;
         if (live & HLP_START) out->held |= HLP_MENU;
